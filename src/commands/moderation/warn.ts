@@ -1,0 +1,30 @@
+import { SlashCommandBuilder } from 'discord.js';
+import type { AppContext } from '../../context.js';
+import { addWarning, countActiveWarnings } from '../../db/cases.js';
+import type { SlashCommand } from '../types.js';
+import { runModerationAction } from './shared.js';
+
+export function createWarnCommand(ctx: AppContext): SlashCommand {
+  const data = new SlashCommandBuilder()
+    .setName('warn')
+    .setDescription('Warn a member')
+    .addUserOption((option) => option.setName('member').setDescription('Member to warn').setRequired(true))
+    .addStringOption((option) => option.setName('reason').setDescription('Reason for the warning').setRequired(true));
+
+  return {
+    data,
+    execute(interaction) {
+      return runModerationAction(interaction, ctx, [], {
+        type: 'warn',
+        async run(guild, member) {
+          const active = countActiveWarnings(ctx.db, guild.id, member.id) + 1;
+          const plural = active === 1 ? 'warning' : 'warnings';
+          return `Warned ${member.user.tag} (${active} active ${plural}).`;
+        },
+        afterCase(caseId, guild, member, reason) {
+          addWarning(ctx.db, guild.id, member.id, caseId, reason);
+        },
+      });
+    },
+  };
+}

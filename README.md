@@ -1,0 +1,85 @@
+# discord-mod-bot
+
+Bot de modération Discord en TypeScript (discord.js 14 + SQLite) : ban, kick, timeout, mute, warnings, purge, système de cas, salon de modlog et auto-modération (anti-spam, anti-liens, anti-mentions, anti-raid).
+
+## Prérequis
+
+- Node.js >= 22
+- Un bot Discord : https://discord.com/developers/applications
+
+## Configuration du bot (Developer Portal)
+
+1. **Intents** (onglet *Bot*) — activez les intents **privégiés** suivants, sinon le bot ne démarrera pas ou ne verra rien :
+   - `SERVER MEMBERS INTENT` (GuildMembers) — nécessaire pour les logs de join/leave, le mute et l'anti-raid
+   - `MESSAGE CONTENT INTENT` (MessageContent) — nécessaire pour l'anti-spam, l'anti-liens et l'anti-mentions
+2. **Permissions** (onglet *OAuth2 → URL Generator*) — scope `bot`, permissions :
+   - `Ban Members`, `Kick Members`, `Moderate Members` (timeout)
+   - `Manage Messages` (suppression des messages en auto-mod et purge)
+   - `Manage Roles` (création/gestion du rôle « Muted »)
+   - `Send Messages` + `Embed Links` (modlog)
+3. Invitez le bot avec ces permissions, puis récupérez le token dans l'onglet *Bot*.
+
+## Installation et lancement
+
+```bash
+npm install
+copy .env.example .env   # puis renseignez DISCORD_TOKEN dans .env
+npm run build
+npm start
+```
+
+En développement (redémarrage automatique) :
+
+```bash
+npm run dev
+```
+
+Tests unitaires :
+
+```bash
+npm test
+```
+
+Les slash commands sont enregistrées **globalement** au démarrage : la première propagation peut prendre jusqu'à une heure sur les nouveaux serveurs.
+
+## Commandes (ManageGuild requis)
+
+| Commande | Description |
+| --- | --- |
+| `/ban <member> [reason] [delete_message_days]` | Bannit un membre |
+| `/kick <member> [reason]` | Expulse un membre |
+| `/timeout <member> <duration> [reason]` | Timeout natif (max 28 jours), ex. `10m`, `2h`, `1d` |
+| `/untimeout <member>` | Lève un timeout |
+| `/mute <member> [duration]` | Ajoute le rôle « Muted » (créé automatiquement s'il n'existe pas) et bloque l'écriture/voix dans les salons |
+| `/unmute <member>` | Retire le rôle « Muted » |
+| `/warn <member> [reason]` | Ajoute un avertissement (cas + warning) |
+| `/warnings <member>` | Liste les avertissements actifs d'un membre |
+| `/clearwarnings <member>` | Supprime tous les avertissements actifs |
+| `/clear <amount> [user] [contains]` | Purge les messages (max 1000, limite API : 100 par lot) |
+| `/case <id>` | Affiche un cas du serveur |
+| `/modlog channel:<salon>` | Définit le salon de modlog |
+| `/automod` | Configure l'auto-modération (voir ci-dessous) |
+
+Chaque action manuelle crée un **cas** (id incrémental par serveur) et est envoyée dans le salon de modlog configuré via `/modlog`.
+
+## Auto-modération
+
+Désactivée par défaut : activez-la avec `/automod toggle enabled:true`. Sous-commandes :
+
+- `/automod status` — affiche les réglages actuels
+- `/automod toggle enabled:<bool>` — active/désactive toute l'auto-mod
+- `/automod spam [enabled] [max] [window] [action] [duration]` — anti-spam. Par défaut : **activé**, 5 messages max en 10 s → timeout de 10 min (`max` 2–20, `window` 1–300 s)
+- `/automod links [enabled] [action]` — supprime les messages contenant des liens. Par défaut : désactivé, action `delete`
+- `/automod mentions [enabled] [max] [action]` — sanctionne les messages trop nombreux en mentions. Par défaut : désactivé, max 10, action `delete` (`max` 2–50)
+- `/automod raid [enabled] [joins_per_min] [action]` — sanctionne les arrivées massives en moins d'une minute. Par défaut : désactivé, 10 arrivées/min, action `kick`
+
+Actions possibles : `delete`, `timeout`, `kick`, `ban`.
+
+Notes :
+- Les membres avec la permission *Gérer le serveur* ne sont jamais sanctionnés par l'auto-mod.
+- L'état de l'anti-spam/anti-raid est en mémoire : il est oublié au redémarrage du bot.
+
+## Données
+
+- SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`.
+- Le rôle « Muted » est créé au premier `/mute` s'il n'existe pas ; ses overwrites sont réappliqués aux nouveaux salons.

@@ -1,0 +1,114 @@
+import { Events, type Client } from 'discord.js';
+import { createCommands } from '../commands/index.js';
+import type { SlashCommand } from '../commands/types.js';
+import type { AppContext } from '../context.js';
+import { getSettings } from '../db/settings.js';
+import {
+  containsLink,
+  countMentions,
+  exceedsLimit,
+  shouldTriggerRaid,
+  shouldTriggerSpam,
+} from '../lib/automod.js';
+import { AutomodState } from '../lib/automodState.js';
+import { applyAutomodAction } from '../lib/enforce.js';
+import { applyMuteOverwriteToChannel } from '../lib/mute.js';
+import { postJoinLog, postLeaveLog } from '../lib/modlog.js';
+
+/** One-minute window used by the anti-raid rule. */
+const RAID_WINDOW_MS = 60_000;
+
+/** Wires every bot event: command registration, slash commands, automod and mod logs. */
+export function registerEvents(client: Client, ctx: AppContext): void {
+  const commands = createCommands(ctx);
+  const commandsByName = new Map<string, SlashCommand>(commands.map((c) => [c.data.name, c]));
+  const state = new AutomodState();
+
+  client.on(Events.ClientReady, async (readyClient) => {
+    try {
+      await readyClient.application.commands.set(commands.map((c) => c.data.toJSON()));
+      console.log(`Logged in as ${readyClient.user.tag}; registered ${commands.length} slash commands.`);
+    } catch (error) {
+      console.error('Failed to register slash commands:', error);
+    }
+  });
+
+  client.on(Events.InteractionCreate, async (interaction) => {
+    if (!interaction.isChatInputCommand()) return;
+    const command = commandsByName.get(interaction.commandName);
+    if (!command) return;
+    try {
+      await command.execute(interaction);
+    } catch (error) {
+      console.error(`Command /${interaction.commandName} failed:`, error);
+      const fallback = { content: 'An error occurred while running this command.', ephemeral: true };
+      if (interaction.deferred || interaction.replied) {
+        await interaction.followUp(fallback).catch(() => undefined);
+      } else {
+        await interaction.reply(fallback).catch(() => undefined);
+      }
+    }
+  });
+
+  client.on(Events.MessageCreate, async (message) => {
+    if (message.author.bot || !message.guild) return;
+    const settings = getSettings(ctx.db, message.guild.id);
+    if (!settings.automodEnabled) return;
+    const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
+    if (!member) return;
+
+    const now = Date.now();
+
+    const spam = settings.antiSpam;
+    if (spam.enabled) {
+      const timestamps = state.recordMessage(message.guild.id, message.channelId, message.author.id, now);
+      if (shouldTriggerSpam(timestamps, now, spam.windowS, spam.max)) {
+        await applyAutomodAction(ctx, message.guild, member, spam.action, 'Automod: message spam detected', {
+          message,
+          durationS: spam.durationS,
+        });
+        return;
+      }
+    }
+
+    if (settings.antiLinks.enabled && containsLink(message.content)) {
+      await applyAutomodAction(ctx, message.guild, member, settings.antiLinks.action, 'Automod: link detected', {
+        message,
+      });
+      return;
+    }
+
+    const mentions = settings.antiMentions;
+    if (mentions.enabled) {
+      const count = countMentions(message.mentions.users.size, message.mentions.roles.size, message.mentions.everyone);
+      if (exceedsLimit(count, mentions.max)) {
+        await applyAutomodAction(ctx, message.guild, member, mentions.action, 'Automod: excessive mentions detected', {
+          message,
+        });
+      }
+    }
+  });
+
+  client.on(Events.GuildMemberAdd, async (member) => {
+    await postJoinLog(ctx, member.guild, member);
+    const settings = getSettings(ctx.db, member.guild.id);
+    if (!settings.automodEnabled || !settings.antiRaid.enabled) return;
+    const now = Date.now();
+    const joins = state.recordJoin(member.guild.id, now);
+    if (shouldTriggerRaid(joins, now, RAID_WINDOW_MS, settings.antiRaid.joinsPerMin)) {
+      await applyAutomodAction(ctx, member.guild, member, settings.antiRaid.action, 'Automod: possible raid (too many joins per minute)');
+    }
+  });
+
+  client.on(Events.GuildMemberRemove, async (member) => {
+    await postLeaveLog(ctx, member.guild, member);
+  });
+
+  client.on(Events.ChannelCreate, async (channel) => {
+    try {
+      await applyMuteOverwriteToChannel(channel);
+    } catch (error) {
+      console.error(`Mute overwrite on new channel ${channel.id} failed:`, error);
+    }
+  });
+}

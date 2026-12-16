@@ -1,0 +1,42 @@
+import { PermissionFlagsBits, type Guild, type GuildMember, type PermissionsString } from 'discord.js';
+
+export type CheckResult = { ok: true } | { ok: false; reason: string };
+
+export function checkBotPermissions(guild: Guild, required: readonly PermissionsString[]): CheckResult {
+  const me = guild.members.me;
+  if (!me) {
+    return { ok: false, reason: 'I cannot see my own member here (is the GuildMembers intent enabled?).' };
+  }
+  const missing: string[] = [];
+  for (const name of required) {
+    if (!me.permissions.has(PermissionFlagsBits[name])) missing.push(name);
+  }
+  if (missing.length > 0) {
+    return { ok: false, reason: `I need the permission(s): ${missing.join(', ')}.` };
+  }
+  return { ok: true };
+}
+
+export function checkTarget(target: GuildMember, moderatorId: string): CheckResult {
+  if (target.user.bot) return { ok: false, reason: 'Bots cannot be moderated.' };
+  if (target.id === moderatorId) return { ok: false, reason: 'You cannot moderate yourself.' };
+  return { ok: true };
+}
+
+/**
+ * Hierarchy checks: the bot role must be above the target's highest role
+ * (unless the bot has Administrator), and the human moderator must be above
+ * the target's highest role (unless they are the guild owner).
+ */
+export function checkHierarchy(guild: Guild, target: GuildMember, moderator: GuildMember): CheckResult {
+  const me = guild.members.me;
+  if (me && !me.permissions.has(PermissionFlagsBits.Administrator)) {
+    if (target.roles.highest.comparePositionTo(me.roles.highest) >= 0) {
+      return { ok: false, reason: "The target's highest role is not below my highest role. Move my role higher." };
+    }
+  }
+  if (moderator.id !== guild.ownerId && moderator.roles.highest.comparePositionTo(target.roles.highest) < 0) {
+    return { ok: false, reason: "Your highest role must be higher than the target's highest role." };
+  }
+  return { ok: true };
+}

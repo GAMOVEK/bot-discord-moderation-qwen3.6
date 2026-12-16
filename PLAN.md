@@ -1,0 +1,19 @@
+CURRENT: DONE | next: none — all tasks complete; live testing blocked on user's DISCORD_TOKEN | last green: npm run build + npm test (T8)
+
+- [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
+- [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
+- [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
+- [x] T4 Moderation commands: ban, kick, timeout, untimeout, mute, unmute -- done when: `npm run build` green
+- [x] T5 Commands: warn, warnings, clearwarnings, clear, case, modlog, automod -- done when: `npm run build` green
+- [x] T6 Events: ready (register commands), interactionCreate, messageCreate (automod), member join/leave logs -- done when: `npm run build` green
+- [x] T7 Unit tests (duration, automod rules) -- done when: `npm test` green
+- [x] T8 README (setup, intents, permissions) -- done when: README.md exists with install+config steps
+
+NOTES:
+- discord.js 14.28.1 stable; v15 dev-only (npm view discord.js dist-tags, 2026-12-16)
+- better-sqlite3 13.2.0 needs Node >=22 (local Node 26.13.1 OK)
+- Intents needed: Guilds, GuildMessages, MessageContent (privileged), GuildMembers (privileged) -> enable in Developer Portal
+- ASSUMPTION: slash commands registered globally on ready (simplest, works on first start after ~propagation)
+- ASSUMPTION: automod skips members with ManageGuild permission (staff exempt)
+- Mute = role "Muted" (created if missing) + deny overwrites on guild channels (SendMessages, AddReactions, Speak, Connect). Role perms are purely additive (discord.com/developers/docs/topics/permissions, fetched 2026-12-16): overwrites are the only deny mechanism. /timeout = native timeout (max 28d). channelCreate event re-applies overwrites while a member is muted.
+- Modlog: cases + automod actions + member join/leave

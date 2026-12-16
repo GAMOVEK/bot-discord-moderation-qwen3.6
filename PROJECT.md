@@ -1,0 +1,45 @@
+# PROJECT: discord-mod-bot
+
+## Purpose
+Discord moderation bot: slash commands (ban/kick/timeout/mute/warn/clear), case system with SQLite storage, modlog channel, auto-moderation (anti-spam, anti-links, anti-mentions, anti-raid).
+
+## Stack
+- Node.js 26.13.1 (local), engines >=22
+- TypeScript 7.0.2 (strict, NodeNext ESM)
+- discord.js 14.28.1 (v14 stable; v15 = dev builds only, not for production)
+- better-sqlite3 13.2.0 (synchronous SQLite, N-API prebuilds)
+- dotenv 18.0.10, tsx 4.23.16 (dev runner), @types/better-sqlite3 9.6.0, @types/node 26.6.12
+
+## Package manager
+npm 12.2.3
+
+## Commands
+- install: `npm install`
+- build: `npm run build` (tsc -> dist/)
+- dev: `npm run dev` (tsx watch)
+- start: `npm start` (node dist/index.js)
+- test: `npm test` (node --import tsx --test test/*.test.ts)
+
+## Layout
+- src/index.ts: entry point (client + events + command loading)
+- src/config.ts: env loading/validation
+- src/db/: SQLite schema + data access
+- src/commands/: one file per slash command
+- src/events/: gateway event handlers
+- src/lib/: pure logic (duration parsing, checks, automod rules, modlog)
+- test/: unit tests (node:test)
+
+## Conventions
+- ESM with explicit .js extensions in src imports (NodeNext)
+- No enums (TS type-stripping friendly); string unions + const objects
+- Errors: explicit, no swallowed exceptions except logged DM failures
+- Secrets only via .env, never in code/logs
+
+## Do not touch
+- .env (real token), *.db files (live data)
+
+## Auto-commit
+no
+
+## Baseline
+Fresh project: no prior build/tests. First `npm install` + `npm run build` + `npm test` establish the baseline.
