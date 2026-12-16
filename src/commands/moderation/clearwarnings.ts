@@ -1,4 +1,4 @@
-import { SlashCommandBuilder } from 'discord.js';
+import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { clearWarnings } from '../../db/cases.js';
 import type { SlashCommand } from '../types.js';
@@ -7,6 +7,7 @@ export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
   const data = new SlashCommandBuilder()
     .setName('clearwarnings')
     .setDescription("Clear a member's active warnings")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addUserOption((option) => option.setName('member').setDescription('Member whose warnings are cleared').setRequired(true));
 
   return {

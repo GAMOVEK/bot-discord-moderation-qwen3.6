@@ -17,3 +17,4 @@ NOTES:
 - ASSUMPTION: automod skips members with ManageGuild permission (staff exempt)
 - Mute = role "Muted" (created if missing) + deny overwrites on guild channels (SendMessages, AddReactions, Speak, Connect). Role perms are purely additive (discord.com/developers/docs/topics/permissions, fetched 2026-12-16): overwrites are the only deny mechanism. /timeout = native timeout (max 28d). channelCreate event re-applies overwrites while a member is muted.
 - Modlog: cases + automod actions + member join/leave
+- GitHub: https://github.com/GAMOVEK/bot-discord-moderation-qwen3.6 (public, branch main, commit 79c61df; name hyphenated because GitHub forbids spaces in repo names)

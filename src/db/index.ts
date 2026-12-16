@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS guild_settings (
   guild_id TEXT PRIMARY KEY,
   modlog_channel_id TEXT,
   automod_enabled INTEGER NOT NULL DEFAULT 0,
-  anti_spam_enabled INTEGER NOT NULL DEFAULT 1,
+  anti_spam_enabled INTEGER NOT NULL DEFAULT 0,
   anti_spam_max INTEGER NOT NULL DEFAULT 5,
   anti_spam_window_s INTEGER NOT NULL DEFAULT 10,
   anti_spam_action TEXT NOT NULL DEFAULT 'timeout',

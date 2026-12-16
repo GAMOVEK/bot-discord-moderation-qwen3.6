@@ -85,6 +85,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
         await applyAutomodAction(ctx, message.guild, member, mentions.action, 'Automod: excessive mentions detected', {
           message,
         });
+        return;
       }
     }
   });
