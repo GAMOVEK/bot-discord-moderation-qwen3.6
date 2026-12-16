@@ -1,5 +1,7 @@
-CURRENT: DONE | last green: npm test (26/26) + README vérifié contre le code
+CURRENT: DONE | next: commit + push review/security docs and fixes | last green: npm test (29/29)
 
+- [x] T10 Revue complète du code à l'oeil nu -- done when: findings in REVIEW.md, fixes applied, npm test green
+- [x] T11 Audit de sécurité -- done when: findings in SECURITY.md, npm audit clean, fixes applied
 - [x] T01 Scaffold projet (package.json, tsconfig, .gitignore, .env.example) -- done when: npm install exit 0 && npm run typecheck vert
 - [x] T02 Config + libs pures (config.ts, lib/format.ts, lib/guards.ts) + tests format/guards -- done when: npm test vert
 - [x] T03 DB lib/db.ts (ModerationStore: cases, settings) + tests -- done when: npm test vert
