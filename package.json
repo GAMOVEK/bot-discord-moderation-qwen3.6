@@ -1,7 +1,7 @@
 {
-  "name": "qwen4",
+  "name": "bot-discord-moderation-qwen4",
   "version": "1.0.0",
-  "description": "qwen4 - Discord moderation bot (discord.js 14, TypeScript, node:sqlite)",
+  "description": "bot discord moderation qwen4 - Discord moderation bot (discord.js 14, TypeScript, node:sqlite)",
   "type": "module",
   "main": "dist/index.js",
   "private": true,

@@ -1,6 +1,6 @@
-# qwen4 — Bot de modération Discord
+# bot discord moderation qwen4
 
-**qwen4** est un bot de modération pour Discord, écrit en TypeScript avec [discord.js 14](https://discord.js.org) et
+**bot discord moderation qwen4** est un bot de modération pour Discord, écrit en TypeScript avec [discord.js 14](https://discord.js.org) et
 Node.js ≥ 26 (base de données SQLite intégrée via `node:sqlite`, aucune dépendance externe).
 
 Fonctionnalités :
