@@ -21,9 +21,12 @@ export function formatDuration(ms: number): string {
   return parts.length > 0 ? parts.join(' ') : '0 s';
 }
 
-/** Escape Discord markdown special characters so user text cannot forge formatting. */
+/**
+ * Escape Discord markdown special characters so user text cannot forge formatting,
+ * links (`[x](url)`) or mentions (`<@id>`, `<#id>`).
+ */
 export function escapeMarkdown(text: string): string {
-  return text.replace(/([*_~`|>])/g, '\\$1');
+  return text.replace(/[*_~`|><[\]]/g, '\\$&');
 }
 
 /** Cut text to `max` characters, appending an ellipsis when truncated. */

@@ -49,7 +49,6 @@ Copiez `.env.example` vers `.env` puis remplissez :
 | Variable | Obligatoire | Description |
 | --- | --- | --- |
 | `DISCORD_TOKEN` | oui | Token du bot |
-| `DISCORD_CLIENT_ID` | oui | ID de l'application |
 | `GUILD_ID` | non | ID du serveur : enregistrement **instantané** des commandes (utile en test). Sans cette valeur, enregistrement global (propagation ~1 h). |
 | `DB_PATH` | non | Chemin SQLite (défaut : `data/modbot.db`) |
 | `AUTOMOD_WINDOW_MS` | non | Fenêtre de détection spam, en ms (défaut : 5000) |

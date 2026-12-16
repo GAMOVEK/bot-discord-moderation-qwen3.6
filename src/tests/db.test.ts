@@ -42,6 +42,18 @@ test('listCases returns newest first and respects the limit', () => {
   store.close();
 });
 
+test('listCases can filter by case type', () => {
+  const store = makeStore();
+  store.addCase({ ...base, type: 'warn', reason: 'w1' });
+  store.addCase({ ...base, type: 'timeout', reason: 't1' });
+  store.addCase({ ...base, type: 'warn', reason: 'w2' });
+  const warns = store.listCases('guild-1', 'user-1', 10, 'warn');
+  assert.equal(warns.length, 2);
+  assert.ok(warns.every(caseRecord => caseRecord.type === 'warn'));
+  assert.equal(warns[0]?.reason, 'w2');
+  store.close();
+});
+
 test('countCases counts all types and filters by type', () => {
   const store = makeStore();
   store.addCase({ ...base, type: 'warn', reason: null });

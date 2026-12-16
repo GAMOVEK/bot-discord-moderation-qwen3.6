@@ -87,11 +87,14 @@ export class ModerationStore {
     };
   }
 
-  /** Cases for one user in one guild, newest first, capped at `limit`. */
-  listCases(guildId: string, userId: string, limit = 10): ModerationCase[] {
-    const rows = this.db
-      .prepare('SELECT * FROM cases WHERE guild_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?')
-      .all(guildId, userId, limit);
+  /** Cases for one user in one guild, newest first, capped at `limit`, optionally filtered by type. */
+  listCases(guildId: string, userId: string, limit = 10, type?: CaseType): ModerationCase[] {
+    const sql = type === undefined
+      ? 'SELECT * FROM cases WHERE guild_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?'
+      : 'SELECT * FROM cases WHERE guild_id = ? AND user_id = ? AND type = ? ORDER BY created_at DESC, id DESC LIMIT ?';
+    const rows = type === undefined
+      ? this.db.prepare(sql).all(guildId, userId, limit)
+      : this.db.prepare(sql).all(guildId, userId, type, limit);
     return rows.map(rowToCase);
   }
 

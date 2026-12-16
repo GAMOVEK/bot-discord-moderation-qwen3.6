@@ -39,6 +39,16 @@ test('buildModlogEmbed escapes markdown in the reason', () => {
   assert.ok(!description.includes('**gravis**'));
 });
 
+test('buildModlogEmbed escapes markdown in display names', () => {
+  const json = buildModlogEmbed({
+    ...baseInput,
+    target: { id: '111', displayName: '**Alice** [x](https://evil.example)' },
+  }).toJSON();
+  const description = json.description ?? '';
+  assert.ok(!description.includes('**Alice**'));
+  assert.match(description, /\\\*\\\*Alice\\\*\\\*/);
+});
+
 test('buildModlogEmbed truncates long reasons', () => {
   const json = buildModlogEmbed({ ...baseInput, reason: 'x'.repeat(600) }).toJSON();
   const description = json.description ?? '';

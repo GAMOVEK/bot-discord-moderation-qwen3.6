@@ -31,6 +31,12 @@ test('escapeMarkdown escapes discord special characters', () => {
   assert.equal(escapeMarkdown('plain text'), 'plain text');
 });
 
+test('escapeMarkdown also escapes link and mention syntax', () => {
+  assert.equal(escapeMarkdown('[click](https://evil.example)'), '\\[click\\](https://evil.example)');
+  assert.equal(escapeMarkdown('<@123456789012345678>'), '\\<@123456789012345678\\>');
+  assert.equal(escapeMarkdown('@everyone'), '@everyone');
+});
+
 test('truncate keeps short text and cuts long text', () => {
   assert.equal(truncate('abc', 10), 'abc');
   assert.equal(truncate('abcdef', 3), 'ab…');

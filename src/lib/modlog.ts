@@ -43,9 +43,11 @@ const MAX_REASON_LENGTH = 500;
 /** Build the French moderation-log embed for one event. */
 export function buildModlogEmbed(input: ModlogInput): EmbedBuilder {
   const meta = KIND_META[input.kind];
-  const lines: string[] = [`**Membre :** ${input.target.displayName} (${input.target.id})`];
+  // Display names are user-controlled: escape them so a crafted name cannot forge
+  // formatting or inject links/mentions into the shared moderation-log channel.
+  const lines: string[] = [`**Membre :** ${escapeMarkdown(input.target.displayName)} (${input.target.id})`];
   if (input.actor !== null) {
-    lines.push(`**Modérateur :** ${input.actor.displayName} (${input.actor.id})`);
+    lines.push(`**Modérateur :** ${escapeMarkdown(input.actor.displayName)} (${input.actor.id})`);
   }
   if (input.reason !== null && input.reason !== '') {
     lines.push(`**Raison :** ${escapeMarkdown(truncate(input.reason, MAX_REASON_LENGTH))}`);

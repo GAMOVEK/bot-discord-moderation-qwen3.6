@@ -6,7 +6,6 @@ export interface AutomodConfig {
 
 export interface AppConfig {
   token: string;
-  clientId: string;
   guildId: string | null;
   dbPath: string;
   automod: AutomodConfig;
@@ -33,13 +32,14 @@ function positiveIntEnv(name: string, fallback: number): number {
 export function loadConfig(): AppConfig {
   return {
     token: requiredEnv('DISCORD_TOKEN'),
-    clientId: requiredEnv('DISCORD_CLIENT_ID'),
     guildId: process.env.GUILD_ID?.trim() || null,
     dbPath: process.env.DB_PATH?.trim() || 'data/modbot.db',
     automod: {
       windowMs: positiveIntEnv('AUTOMOD_WINDOW_MS', 5_000),
       maxMessages: positiveIntEnv('AUTOMOD_MAX_MESSAGES', 5),
-      timeoutMs: positiveIntEnv('AUTOMOD_TIMEOUT_MS', 600_000),
+      // Discord caps timeouts at 28 days; clamp so a huge value cannot make every
+      // automod sanction fail at the API level.
+      timeoutMs: Math.min(positiveIntEnv('AUTOMOD_TIMEOUT_MS', 600_000), LIMITS.maxAutomodTimeoutMs),
     },
   };
 }
@@ -47,6 +47,7 @@ export function loadConfig(): AppConfig {
 /** Hard limits enforced by the Discord API (verified against discord.js 14.28 typings). */
 export const LIMITS = {
   maxTimeoutMinutes: 40_320, // 28 days
+  maxAutomodTimeoutMs: 2_419_200_000, // 28 days, the maximum timeout the API accepts
   maxBanDeleteDays: 7,
   maxBulkDelete: 100,
   bulkDeleteMaxAgeMs: 14 * 24 * 60 * 60 * 1000,
