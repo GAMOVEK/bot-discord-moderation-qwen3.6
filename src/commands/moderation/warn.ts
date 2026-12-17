@@ -1,4 +1,4 @@
-import { SlashCommandBuilder } from 'discord.js';
+import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { addWarning, countActiveWarnings } from '../../db/cases.js';
 import type { SlashCommand } from '../types.js';
@@ -9,7 +9,9 @@ export function createWarnCommand(ctx: AppContext): SlashCommand {
     .setName('warn')
     .setDescription('Warn a member')
     .addUserOption((option) => option.setName('member').setDescription('Member to warn').setRequired(true))
-    .addStringOption((option) => option.setName('reason').setDescription('Reason for the warning').setRequired(true));
+    .addStringOption((option) => option.setName('reason').setDescription('Reason for the warning').setRequired(true))
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .setContexts([InteractionContextType.Guild]);
 
   return {
     data,

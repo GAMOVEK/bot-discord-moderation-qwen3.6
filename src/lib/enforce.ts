@@ -69,11 +69,16 @@ export async function applyAutomodAction(
   }
 
   const timeoutSeconds = action === 'timeout' ? (options.durationS ?? DEFAULT_TIMEOUT_SECONDS) : null;
+  const me = guild.members.me;
+  if (!me) {
+    console.warn(`automod "${action}" skipped: bot not seen in guild ${guild.id}`);
+    return null;
+  }
   const caseId = createCase(ctx, {
     guildId: guild.id,
     type: `automod_${action}`,
     userId: member.id,
-    moderatorId: guild.members.me?.user.id ?? '0',
+    moderatorId: me.user.id,
     reason,
     durationS: timeoutSeconds,
   });

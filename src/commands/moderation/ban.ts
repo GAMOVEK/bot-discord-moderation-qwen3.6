@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import type { SlashCommand } from '../types.js';
 import { runModerationAction } from './shared.js';
@@ -10,6 +10,7 @@ export function createBanCommand(ctx: AppContext): SlashCommand {
     .setName('ban')
     .setDescription('Ban a member from the server')
     .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
+    .setContexts([InteractionContextType.Guild])
     .addUserOption((option) => option.setName('member').setDescription('Member to ban').setRequired(true))
     .addStringOption((option) => option.setName('reason').setDescription('Reason for the ban'))
     .addIntegerOption((option) =>

@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import {
   AUTOMOD_ACTIONS,
@@ -29,6 +29,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
     .setName('automod')
     .setDescription('Configure auto-moderation')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setContexts([InteractionContextType.Guild])
     .addSubcommand((sub) => sub.setName('status').setDescription('Show the current auto-moderation settings'))
     .addSubcommand((sub) =>
       sub

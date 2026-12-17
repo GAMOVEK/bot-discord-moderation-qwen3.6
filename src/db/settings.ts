@@ -164,6 +164,11 @@ export function updateSettings(
     const updateSql = `UPDATE guild_settings SET ${sets.join(', ')} WHERE guild_id = ?`;
     ctx.db.prepare(updateSql).run(...values, guildId);
   }
-  const row = getOrInsertSettings(ctx, guildId);
+  const row = ctx.db
+    .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
+    .get(guildId) as SettingsRow | undefined;
+  if (!row) {
+    throw new Error(`guild_settings row missing after update for guild ${guildId}`);
+  }
   return rowToSettings(row);
 }

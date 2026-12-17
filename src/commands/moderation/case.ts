@@ -1,4 +1,4 @@
-import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { EmbedBuilder, InteractionContextType, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { getCase } from '../../db/cases.js';
 import { formatDuration } from '../../lib/duration.js';
@@ -8,6 +8,7 @@ export function createCaseCommand(ctx: AppContext): SlashCommand {
   const data = new SlashCommandBuilder()
     .setName('case')
     .setDescription('View a moderation case')
+    .setContexts([InteractionContextType.Guild])
     .addIntegerOption((option) =>
       option.setName('case_id').setDescription('Case number').setRequired(true).setMinValue(1),
     );

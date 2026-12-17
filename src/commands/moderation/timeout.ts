@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { MAX_TIMEOUT_SECONDS, formatDuration, parseDuration } from '../../lib/duration.js';
 import type { SlashCommand } from '../types.js';
@@ -9,6 +9,7 @@ export function createTimeoutCommand(ctx: AppContext): SlashCommand {
     .setName('timeout')
     .setDescription('Timeout a member for a duration (e.g. 30s, 10m, 2h, 1d)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .setContexts([InteractionContextType.Guild])
     .addUserOption((option) => option.setName('member').setDescription('Member to timeout').setRequired(true))
     .addStringOption((option) =>
       option.setName('duration').setDescription('Duration such as 30s, 10m, 2h, 1d').setRequired(true),

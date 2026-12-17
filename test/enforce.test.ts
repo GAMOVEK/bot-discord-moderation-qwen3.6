@@ -149,7 +149,6 @@ test('applyAutomodAction: delete action removes message and returns caseId', asy
   const caseId = await applyAutomodAction(ctx, guild, member, 'delete', 'No links', { message });
 
   assert.ok(typeof caseId === 'number' && caseId > 0, 'should return a case id');
-  assert.equal(true, true);
 });
 
 test('applyAutomodAction: timeout action with default duration', async () => {

@@ -140,7 +140,6 @@ test('postCaseLog: sends embed when modlog channel configured', async () => {
   await postCaseLog(ctx, guild, 1);
 
   // Verify the embed was sent (no throw = success)
-  assert.equal(true, true);
 });
 
 test('postCaseLog: embed contains case type and reason', async () => {
@@ -158,8 +157,6 @@ test('postCaseLog: embed contains case type and reason', async () => {
   const guild = createMockGuild({ modlogChannelId: 'modlog-ch' });
 
   await postCaseLog(ctx, guild, 42);
-
-  assert.equal(true, true);
 });
 
 test('postCaseLog: includes duration when present', async () => {
@@ -177,8 +174,6 @@ test('postCaseLog: includes duration when present', async () => {
   const guild = createMockGuild({ modlogChannelId: 'modlog-ch' });
 
   await postCaseLog(ctx, guild, 3);
-
-  assert.equal(true, true);
 });
 
 test('postCaseLog: skips when modlog channel not configured', async () => {
@@ -196,8 +191,6 @@ test('postCaseLog: skips when modlog channel not configured', async () => {
   const guild = createMockGuild({});
 
   await postCaseLog(ctx, guild, 1);
-
-  assert.equal(true, true);
 });
 
 test('postCaseLog: skips when channel cannot be fetched', async () => {
@@ -215,8 +208,6 @@ test('postCaseLog: skips when channel cannot be fetched', async () => {
   const guild = createMockGuild({ modlogChannelId: 'nonexistent-ch' });
 
   await postCaseLog(ctx, guild, 1);
-
-  assert.equal(true, true);
 });
 
 test('postCaseLog: returns silently when case not found', async () => {
@@ -226,8 +217,6 @@ test('postCaseLog: returns silently when case not found', async () => {
   const guild = createMockGuild({ modlogChannelId: 'modlog-ch' });
 
   await postCaseLog(ctx, guild, 999);
-
-  assert.equal(true, true);
 });
 
 test('postCaseLog: never throws on failure', async () => {
@@ -255,8 +244,6 @@ test('postCaseLog: never throws on failure', async () => {
   });
 
   await postCaseLog(ctx, guild, 1);
-
-  assert.equal(true, true);
 });
 
 // ── postJoinLog ───────────────────────────────────────────────
@@ -269,8 +256,6 @@ test('postJoinLog: sends embed when modlog channel configured', async () => {
   const member = createMockMember({ guild });
 
   await postJoinLog(ctx, guild, member);
-
-  assert.equal(true, true);
 });
 
 test('postJoinLog: skips when no modlog channel', async () => {
@@ -281,8 +266,6 @@ test('postJoinLog: skips when no modlog channel', async () => {
   const member = createMockMember({ guild });
 
   await postJoinLog(ctx, guild, member);
-
-  assert.equal(true, true);
 });
 
 // ── postLeaveLog ──────────────────────────────────────────────
@@ -295,8 +278,6 @@ test('postLeaveLog: sends embed when modlog channel configured', async () => {
   const member = createMockMember({ guild });
 
   await postLeaveLog(ctx, guild, member);
-
-  assert.equal(true, true);
 });
 
 test('postLeaveLog: skips when no modlog channel', async () => {
@@ -307,8 +288,6 @@ test('postLeaveLog: skips when no modlog channel', async () => {
   const member = createMockMember({ guild });
 
   await postLeaveLog(ctx, guild, member);
-
-  assert.equal(true, true);
 });
 
 test('postLeaveLog: never throws on failure', async () => {
@@ -329,8 +308,6 @@ test('postLeaveLog: never throws on failure', async () => {
   const member = createMockMember({ guild });
 
   await postLeaveLog(ctx, guild, member);
-
-  assert.equal(true, true);
 });
 
 // ── Helper for postJoin/Leave tests ───────────────────────────

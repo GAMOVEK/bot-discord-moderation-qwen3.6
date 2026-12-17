@@ -41,12 +41,18 @@ CREATE TABLE IF NOT EXISTS warnings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   guild_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
-  case_id INTEGER NOT NULL REFERENCES cases (id),
+  case_id INTEGER NOT NULL UNIQUE REFERENCES cases (id),
   reason TEXT,
   created_at INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, active);
+-- Index for FK lookups: warnings → cases.
+CREATE INDEX IF NOT EXISTS idx_warnings_case_id ON warnings (case_id);
+-- Index for filtering cases by type (e.g. "all bans for a user").
+CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (type);
+-- Index for time-range queries on cases.
+CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (created_at);
 `;
 
 /** Typed prepared-statement cache keyed by SQL string. */
@@ -95,10 +101,11 @@ export function openDatabase(path: string): { db: DB; cache: DatabaseCache } {
   db.pragma('incremental_vacuum = 100');
   // Cache size: -2000 = 2 MB (adjust based on available RAM).
   db.pragma('cache_size = -2000');
-  // Deferred sync: batch disk writes for faster transactions.
-  db.pragma('synchronous = OFF');
-  // Enable query planner statistics for better execution plans.
-  db.pragma('query_only = OFF');
+  // NORMAL sync: safe for WAL mode; balances durability and performance.
+  // OFF risks data corruption on power loss; NORMAL flushes at checkpoints.
+  db.pragma('synchronous = NORMAL');
+  // busy_timeout: wait up to 5s on SQLITE_BUSY instead of throwing.
+  db.pragma('busy_timeout = 5000');
 
   const cache = createDatabaseCache(db);
   return { db, cache };

@@ -6,7 +6,7 @@ import {
   ensureMutedRole,
   MUTED_ROLE_NAME,
 } from '../src/lib/mute.js';
-import { ChannelType, type Guild, type Role } from 'discord.js';
+import { ChannelType, type Guild, type GuildMember, type Role } from 'discord.js';
 
 // Re-declare locally for testing since MUTE_CHANNEL_TYPES is const
 const MUTE_CHANNEL_TYPES: readonly number[] = [

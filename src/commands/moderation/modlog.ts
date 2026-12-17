@@ -1,4 +1,4 @@
-import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { ChannelType, InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { updateSettings } from '../../db/settings.js';
 import type { SlashCommand } from '../types.js';
@@ -8,6 +8,7 @@ export function createModlogCommand(ctx: AppContext): SlashCommand {
     .setName('modlog')
     .setDescription('Set the channel where moderation actions are logged')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setContexts([InteractionContextType.Guild])
     .addChannelOption((option) =>
       option
         .setName('channel')

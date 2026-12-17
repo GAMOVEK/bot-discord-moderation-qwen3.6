@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, SlashCommandBuilder, type Message } from 'discord.js';
+import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder, type Message } from 'discord.js';
 import type { AppContext } from '../../context.js';
 import { checkBotPermissions } from '../../lib/permissions.js';
 import type { SlashCommand } from '../types.js';
@@ -8,6 +8,7 @@ export function createClearCommand(_ctx: AppContext): SlashCommand {
     .setName('clear')
     .setDescription('Delete messages in this channel (younger than 14 days only, max 100)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .setContexts([InteractionContextType.Guild])
     .addIntegerOption((option) =>
       option
         .setName('amount')
@@ -38,6 +39,7 @@ export function createClearCommand(_ctx: AppContext): SlashCommand {
         }
 
         const amount = interaction.options.getInteger('amount', true);
+        await interaction.deferReply();
         const user = interaction.options.getUser('user');
         const fetchOptions = user
           ? { limit: amount, filter: (message: Message) => message.author.id === user.id }
@@ -46,7 +48,7 @@ export function createClearCommand(_ctx: AppContext): SlashCommand {
         const deleted = await channel.bulkDelete(messages);
 
         const scope = user ? ` from ${user.tag}` : '';
-        await interaction.reply(`Deleted ${deleted.size} message(s)${scope}.`);
+        await interaction.followUp(`Deleted ${deleted.size} message(s)${scope}.`);
       } catch (error) {
         console.error('clear command failed:', error);
         const content = 'Could not delete messages. Older messages (14+ days) cannot be bulk-deleted.';

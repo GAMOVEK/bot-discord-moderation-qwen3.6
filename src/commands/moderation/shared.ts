@@ -9,6 +9,15 @@ import { createCase, type CaseType } from '../../db/cases.js';
 import { postCaseLog } from '../../lib/modlog.js';
 import { checkBotPermissions, checkHierarchy, checkTarget } from '../../lib/permissions.js';
 
+/** Maximum length for a moderation reason before truncation (Discord embed limit is 4096). */
+export const MAX_REASON_LENGTH = 4000;
+
+/** Truncates a reason to the maximum allowed length. */
+export function trimReason(reason: string | null): string | null {
+  if (!reason) return null;
+  return reason.length > MAX_REASON_LENGTH ? reason.slice(0, MAX_REASON_LENGTH) : reason;
+}
+
 export interface ModerationAction {
   type: CaseType;
   durationS?: number | null;
