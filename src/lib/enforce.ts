@@ -12,7 +12,7 @@ const REQUIRED_PERMISSIONS: Record<AutoModAction, readonly PermissionsString[]> 
   ban: ['BanMembers'],
 };
 
-const DEFAULT_TIMEOUT_SECONDS = 600;
+const DEFAULT_TIMEOUT_SECONDS = 600; // internal constant, not exported
 
 export interface AutomodOptions {
   /** The message to delete when the action is `delete`. */

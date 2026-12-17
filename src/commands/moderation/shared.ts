@@ -77,7 +77,7 @@ export async function runModerationAction(
       type: action.type,
       userId: target.id,
       moderatorId: moderator.id,
-      reason,
+      reason: trimReason(reason),
       durationS: action.durationS ?? null,
     });
     if (action.afterCase) await action.afterCase(caseId, guild, member, reason);

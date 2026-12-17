@@ -118,52 +118,72 @@ export function getSettings(ctx: AppContext, guildId: string): GuildSettings {
   return rowToSettings(row);
 }
 
+/** Whitelist of updatable columns to prevent SQL injection from dynamic queries. */
+const UPDATE_COLUMNS: ReadonlySet<string> = new Set([
+  'modlog_channel_id',
+  'automod_enabled',
+  'anti_spam_enabled',
+  'anti_spam_max',
+  'anti_spam_window_s',
+  'anti_spam_action',
+  'anti_spam_duration_s',
+  'anti_links_enabled',
+  'anti_links_action',
+  'anti_mentions_enabled',
+  'anti_mentions_max',
+  'anti_mentions_action',
+  'anti_raid_enabled',
+  'anti_raid_joins_per_min',
+  'anti_raid_action',
+]);
+
 export function updateSettings(
   ctx: AppContext,
   guildId: string,
   patch: SettingsPatch,
 ): GuildSettings {
   getOrInsertSettings(ctx, guildId);
-  const sets: string[] = [];
-  const values: (string | number | null)[] = [];
-  const add = (column: string, value: string | number | null): void => {
-    sets.push(`${column} = ?`);
-    values.push(value);
+
+  const pairs: [string, string | number | null][] = [];
+  const push = (col: string, value: string | number | null): void => {
+    if (!UPDATE_COLUMNS.has(col)) return; // safety guard
+    pairs.push([col, value]);
   };
 
-  if (patch.modlogChannelId !== undefined) add('modlog_channel_id', patch.modlogChannelId);
-  if (patch.automodEnabled !== undefined) add('automod_enabled', patch.automodEnabled ? 1 : 0);
+  if (patch.modlogChannelId !== undefined) push('modlog_channel_id', patch.modlogChannelId);
+  if (patch.automodEnabled !== undefined) push('automod_enabled', patch.automodEnabled ? 1 : 0);
 
   if (patch.antiSpam) {
     const s = patch.antiSpam;
-    if (s.enabled !== undefined) add('anti_spam_enabled', s.enabled ? 1 : 0);
-    if (s.max !== undefined) add('anti_spam_max', s.max);
-    if (s.windowS !== undefined) add('anti_spam_window_s', s.windowS);
-    if (s.action !== undefined) add('anti_spam_action', s.action);
-    if (s.durationS !== undefined) add('anti_spam_duration_s', s.durationS);
+    if (s.enabled !== undefined) push('anti_spam_enabled', s.enabled ? 1 : 0);
+    if (s.max !== undefined) push('anti_spam_max', s.max);
+    if (s.windowS !== undefined) push('anti_spam_window_s', s.windowS);
+    if (s.action !== undefined) push('anti_spam_action', s.action);
+    if (s.durationS !== undefined) push('anti_spam_duration_s', s.durationS);
   }
   if (patch.antiLinks) {
     const s = patch.antiLinks;
-    if (s.enabled !== undefined) add('anti_links_enabled', s.enabled ? 1 : 0);
-    if (s.action !== undefined) add('anti_links_action', s.action);
+    if (s.enabled !== undefined) push('anti_links_enabled', s.enabled ? 1 : 0);
+    if (s.action !== undefined) push('anti_links_action', s.action);
   }
   if (patch.antiMentions) {
     const s = patch.antiMentions;
-    if (s.enabled !== undefined) add('anti_mentions_enabled', s.enabled ? 1 : 0);
-    if (s.max !== undefined) add('anti_mentions_max', s.max);
-    if (s.action !== undefined) add('anti_mentions_action', s.action);
+    if (s.enabled !== undefined) push('anti_mentions_enabled', s.enabled ? 1 : 0);
+    if (s.max !== undefined) push('anti_mentions_max', s.max);
+    if (s.action !== undefined) push('anti_mentions_action', s.action);
   }
   if (patch.antiRaid) {
     const s = patch.antiRaid;
-    if (s.enabled !== undefined) add('anti_raid_enabled', s.enabled ? 1 : 0);
-    if (s.joinsPerMin !== undefined) add('anti_raid_joins_per_min', s.joinsPerMin);
-    if (s.action !== undefined) add('anti_raid_action', s.action);
+    if (s.enabled !== undefined) push('anti_raid_enabled', s.enabled ? 1 : 0);
+    if (s.joinsPerMin !== undefined) push('anti_raid_joins_per_min', s.joinsPerMin);
+    if (s.action !== undefined) push('anti_raid_action', s.action);
   }
 
-  if (sets.length > 0) {
-    const updateSql = `UPDATE guild_settings SET ${sets.join(', ')} WHERE guild_id = ?`;
-    ctx.db.prepare(updateSql).run(...values, guildId);
+  if (pairs.length > 0) {
+    const sql = `UPDATE guild_settings SET ${pairs.map(([col]) => `${col} = ?`).join(', ')} WHERE guild_id = ?`;
+    ctx.db.prepare(sql).run(...pairs.flatMap(([, v]) => v), guildId);
   }
+
   const row = ctx.db
     .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
     .get(guildId) as SettingsRow | undefined;

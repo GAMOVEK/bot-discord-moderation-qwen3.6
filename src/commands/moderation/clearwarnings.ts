@@ -1,7 +1,6 @@
 import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
-import { clearWarnings } from '../../db/cases.js';
-import { createCase } from '../../db/cases.js';
+import { clearWarnings, createCase } from '../../db/cases.js';
 import { postCaseLog } from '../../lib/modlog.js';
 import type { SlashCommand } from '../types.js';
 
@@ -26,7 +25,7 @@ export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
         const moderatorId = interaction.guild.members.me?.user.id ?? '0';
         const caseId = createCase(ctx, {
           guildId: interaction.guild.id,
-          type: 'warn',
+          type: 'clear',
           userId: user.id,
           moderatorId,
           reason: `Cleared ${cleared} active warning(s)`,

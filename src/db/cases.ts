@@ -8,6 +8,7 @@ export const CASE_TYPES = [
   'mute',
   'unmute',
   'warn',
+  'clear',
   'automod_timeout',
   'automod_kick',
   'automod_ban',

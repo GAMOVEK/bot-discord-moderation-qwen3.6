@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PermissionFlagsBits, type Guild, type GuildMember, type Message, type User } from 'discord.js';
-import { applyAutomodAction, DEFAULT_TIMEOUT_SECONDS } from '../src/lib/enforce.js';
+import { applyAutomodAction } from '../src/lib/enforce.js';
 import type { AppContext } from '../src/context.js';
 import type { DB } from '../src/db/index.js';
 import type { AutoModAction } from '../src/db/settings.js';
