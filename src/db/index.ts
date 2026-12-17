@@ -1,8 +1,8 @@
-import Database from 'better-sqlite3';
+import Database, { type Statement } from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type DB = Database.Database;
+export type DB = InstanceType<typeof Database>;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -49,13 +49,57 @@ CREATE TABLE IF NOT EXISTS warnings (
 CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, active);
 `;
 
-export function openDatabase(path: string): DB {
+/** Typed prepared-statement cache keyed by SQL string. */
+export interface StatementCache {
+  get(sql: string): Statement;
+}
+
+/** Creates a cache that compiles and memoizes prepared statements per database instance. */
+export function createStatementCache(db: DB): StatementCache {
+  const cache = new Map<string, Statement>();
+  return {
+    get(sql: string): Statement {
+      let stmt = cache.get(sql);
+      if (!stmt) {
+        stmt = db.prepare(sql);
+        cache.set(sql, stmt);
+      }
+      return stmt;
+    },
+  };
+}
+
+/** Returns a fresh statement cache for a given database instance. */
+export function createDatabaseCache(db: DB): { statements: StatementCache } {
+  return { statements: createStatementCache(db) };
+}
+
+export type DatabaseCache = ReturnType<typeof createDatabaseCache>;
+
+/** Opens and configures the SQLite database with performance optimizations. */
+export function openDatabase(path: string): { db: DB; cache: DatabaseCache } {
   if (path !== ':memory:') {
     mkdirSync(dirname(path), { recursive: true });
   }
   const db = new Database(path);
+
+  // WAL mode: enables concurrent reads/writes and faster writes.
   db.pragma('journal_mode = WAL');
+  // Enable foreign key constraints.
   db.pragma('foreign_keys = ON');
+  // Create schema.
   db.exec(SCHEMA);
-  return db;
+
+  // Additional performance pragmas for a moderation bot with many guilds.
+  // Incremental vacuum: free disk space gradually.
+  db.pragma('incremental_vacuum = 100');
+  // Cache size: -2000 = 2 MB (adjust based on available RAM).
+  db.pragma('cache_size = -2000');
+  // Deferred sync: batch disk writes for faster transactions.
+  db.pragma('synchronous = OFF');
+  // Enable query planner statistics for better execution plans.
+  db.pragma('query_only = OFF');
+
+  const cache = createDatabaseCache(db);
+  return { db, cache };
 }

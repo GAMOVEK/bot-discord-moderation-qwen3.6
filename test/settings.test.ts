@@ -9,7 +9,7 @@ import {
   type SettingsPatch,
 } from '../src/db/settings.js';
 
-function createTestDB(): Database.Database {
+function createTestCtx() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE guild_settings (
@@ -31,11 +31,18 @@ function createTestDB(): Database.Database {
       anti_raid_action TEXT NOT NULL DEFAULT 'kick'
     );
   `);
-  return db;
+  const cache = {
+    statements: {
+      get(sql: string) {
+        return db.prepare(sql);
+      },
+    },
+  };
+  return { db, cache };
 }
 
-function ensureRow(db: Database.Database, guildId: string): void {
-  db.prepare(
+function ensureRow(ctx: { db: Database.Database }, guildId: string): void {
+  ctx.db.prepare(
     'INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)',
   ).run(guildId);
 }
@@ -43,9 +50,9 @@ function ensureRow(db: Database.Database, guildId: string): void {
 // getSettings calls ensureRow internally, so we just need the schema.
 
 test('getSettings: returns defaults for a new guild', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings.guildId, 'g1');
   assert.equal(settings.modlogChannelId, null);
   assert.equal(settings.automodEnabled, false);
@@ -65,33 +72,33 @@ test('getSettings: returns defaults for a new guild', () => {
 });
 
 test('getSettings: auto-creates row for unknown guild', () => {
-  const db = createTestDB();
-  const settings = getSettings(db, 'unknown');
+  const ctx = createTestCtx();
+  const settings = getSettings(ctx, 'unknown');
   assert.equal(settings.guildId, 'unknown');
   assert.equal(settings.automodEnabled, false);
 });
 
 test('updateSettings: set modlog channel', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { modlogChannelId: 'ch123' });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { modlogChannelId: 'ch123' });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.modlogChannelId, 'ch123');
 });
 
 test('updateSettings: enable automod', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { automodEnabled: true });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { automodEnabled: true });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.automodEnabled, true);
 });
 
 test('updateSettings: patch anti-spam', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiSpam: { enabled: true, max: 10, windowS: 20, action: 'ban', durationS: 3600 } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiSpam: { enabled: true, max: 10, windowS: 20, action: 'ban', durationS: 3600 } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiSpam.enabled, true);
   assert.equal(settings?.antiSpam.max, 10);
   assert.equal(settings?.antiSpam.windowS, 20);
@@ -100,43 +107,43 @@ test('updateSettings: patch anti-spam', () => {
 });
 
 test('updateSettings: patch anti-links action', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiLinks: { enabled: true, action: 'timeout' } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiLinks: { enabled: true, action: 'timeout' } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiLinks.enabled, true);
   assert.equal(settings?.antiLinks.action, 'timeout');
 });
 
 test('updateSettings: patch anti-mentions', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiMentions: { enabled: true, max: 5, action: 'kick' } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiMentions: { enabled: true, max: 5, action: 'kick' } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiMentions.enabled, true);
   assert.equal(settings?.antiMentions.max, 5);
   assert.equal(settings?.antiMentions.action, 'kick');
 });
 
 test('updateSettings: patch anti-raid', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiRaid: { enabled: true, joinsPerMin: 5, action: 'ban' } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiRaid: { enabled: true, joinsPerMin: 5, action: 'ban' } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiRaid.enabled, true);
   assert.equal(settings?.antiRaid.joinsPerMin, 5);
   assert.equal(settings?.antiRaid.action, 'ban');
 });
 
 test('updateSettings: disable a rule preserves other settings', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', {
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', {
     antiSpam: { enabled: true, max: 10, action: 'timeout' },
     antiLinks: { enabled: true },
   });
-  updateSettings(db, 'g1', { antiLinks: { enabled: false } });
-  const settings = getSettings(db, 'g1');
+  updateSettings(ctx, 'g1', { antiLinks: { enabled: false } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiSpam.enabled, true);
   assert.equal(settings?.antiSpam.max, 10);
   assert.equal(settings?.antiLinks.enabled, false);
@@ -148,21 +155,21 @@ test('AUTOMOD_ACTIONS: contains all four actions', () => {
 });
 
 test('updateSettings: guild-scoped isolation', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  ensureRow(db, 'g2');
-  updateSettings(db, 'g1', { automodEnabled: true });
-  const s1 = getSettings(db, 'g1');
-  const s2 = getSettings(db, 'g2');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  ensureRow(ctx, 'g2');
+  updateSettings(ctx, 'g1', { automodEnabled: true });
+  const s1 = getSettings(ctx, 'g1');
+  const s2 = getSettings(ctx, 'g2');
   assert.equal(s1?.automodEnabled, true);
   assert.equal(s2?.automodEnabled, false);
 });
 
 test('getSettings + updateSettings: partial anti-spam patch preserves defaults', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiSpam: { enabled: true, action: 'ban' } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiSpam: { enabled: true, action: 'ban' } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiSpam.enabled, true);
   assert.equal(settings?.antiSpam.action, 'ban');
   // Defaults preserved for unchanged fields
@@ -172,11 +179,11 @@ test('getSettings + updateSettings: partial anti-spam patch preserves defaults',
 });
 
 test('updateSettings: disable anti-spam keeps other anti-spam fields', () => {
-  const db = createTestDB();
-  ensureRow(db, 'g1');
-  updateSettings(db, 'g1', { antiSpam: { enabled: true, max: 15, windowS: 25, action: 'timeout', durationS: 1800 } });
-  updateSettings(db, 'g1', { antiSpam: { enabled: false } });
-  const settings = getSettings(db, 'g1');
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { antiSpam: { enabled: true, max: 15, windowS: 25, action: 'timeout', durationS: 1800 } });
+  updateSettings(ctx, 'g1', { antiSpam: { enabled: false } });
+  const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.antiSpam.enabled, false);
   assert.equal(settings?.antiSpam.max, 15);
   assert.equal(settings?.antiSpam.windowS, 25);

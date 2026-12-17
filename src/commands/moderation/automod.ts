@@ -100,7 +100,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
         const sub = interaction.options.getSubcommand(true);
 
         if (sub === 'status') {
-          const s = getSettings(ctx.db, guildId);
+          const s = getSettings(ctx, guildId);
           const lines = [
             `**Auto-moderation:** ${s.automodEnabled ? 'enabled' : 'disabled'}`,
             `**Anti-spam:** ${ruleState(s.antiSpam.enabled, s.antiSpam.action, `${s.antiSpam.max} msgs / ${formatDuration(s.antiSpam.windowS)}${s.antiSpam.action === 'timeout' ? ` of ${formatDuration(s.antiSpam.durationS)}` : ''}`)}`,
@@ -114,7 +114,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
 
         if (sub === 'toggle') {
           const enabled = interaction.options.getBoolean('enabled', true);
-          updateSettings(ctx.db, guildId, { automodEnabled: enabled });
+          updateSettings(ctx, guildId, { automodEnabled: enabled });
           await interaction.reply(`Auto-moderation is now ${enabled ? 'enabled' : 'disabled'}.`);
           return;
         }
@@ -150,7 +150,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
           if (window !== null) patch.windowS = window;
           if (action !== null) patch.action = action;
           if (durationS !== undefined) patch.durationS = durationS;
-          updateSettings(ctx.db, guildId, { antiSpam: patch });
+          updateSettings(ctx, guildId, { antiSpam: patch });
           await interaction.reply('Anti-spam settings updated.');
           return;
         }
@@ -163,7 +163,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
           const patch: Partial<AntiLinksSettings> = {};
           if (enabled !== null) patch.enabled = enabled;
           if (action !== null) patch.action = action;
-          updateSettings(ctx.db, guildId, { antiLinks: patch });
+          updateSettings(ctx, guildId, { antiLinks: patch });
           await interaction.reply('Anti-links settings updated.');
           return;
         }
@@ -178,7 +178,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
           if (enabled !== null) patch.enabled = enabled;
           if (max !== null) patch.max = max;
           if (action !== null) patch.action = action;
-          updateSettings(ctx.db, guildId, { antiMentions: patch });
+          updateSettings(ctx, guildId, { antiMentions: patch });
           await interaction.reply('Anti-mentions settings updated.');
           return;
         }
@@ -193,7 +193,7 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
         if (enabled !== null) patch.enabled = enabled;
         if (joinsPerMin !== null) patch.joinsPerMin = joinsPerMin;
         if (action !== null) patch.action = action;
-        updateSettings(ctx.db, guildId, { antiRaid: patch });
+        updateSettings(ctx, guildId, { antiRaid: patch });
         await interaction.reply('Anti-raid settings updated.');
       } catch (error) {
         console.error('automod command failed:', error);

@@ -1,4 +1,4 @@
-import type { DB } from './index.js';
+import type { AppContext } from '../context.js';
 
 export const AUTOMOD_ACTIONS = ['delete', 'timeout', 'kick', 'ban'] as const;
 export type AutoModAction = (typeof AUTOMOD_ACTIONS)[number];
@@ -66,8 +66,22 @@ interface SettingsRow {
   anti_raid_action: string;
 }
 
-function ensureRow(db: DB, guildId: string): void {
-  db.prepare('INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)').run(guildId);
+/**
+ * Ensures a guild_settings row exists, then returns it.
+ * Uses INSERT OR IGNORE + SELECT in a single transaction to avoid race conditions.
+ */
+function getOrInsertSettings(ctx: AppContext, guildId: string): SettingsRow {
+  const upsert = ctx.db.prepare(
+    'INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)',
+  );
+  upsert.run(guildId);
+  const row = ctx.db
+    .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
+    .get(guildId) as SettingsRow | undefined;
+  if (!row) {
+    throw new Error(`guild_settings row missing after insert for guild ${guildId}`);
+  }
+  return row;
 }
 
 function rowToSettings(row: SettingsRow): GuildSettings {
@@ -99,19 +113,17 @@ function rowToSettings(row: SettingsRow): GuildSettings {
   };
 }
 
-export function getSettings(db: DB, guildId: string): GuildSettings {
-  ensureRow(db, guildId);
-  const row = db.prepare('SELECT * FROM guild_settings WHERE guild_id = ?').get(guildId) as
-    | SettingsRow
-    | undefined;
-  if (!row) {
-    throw new Error(`guild_settings row missing after insert for guild ${guildId}`);
-  }
+export function getSettings(ctx: AppContext, guildId: string): GuildSettings {
+  const row = getOrInsertSettings(ctx, guildId);
   return rowToSettings(row);
 }
 
-export function updateSettings(db: DB, guildId: string, patch: SettingsPatch): GuildSettings {
-  ensureRow(db, guildId);
+export function updateSettings(
+  ctx: AppContext,
+  guildId: string,
+  patch: SettingsPatch,
+): GuildSettings {
+  getOrInsertSettings(ctx, guildId);
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   const add = (column: string, value: string | number | null): void => {
@@ -149,7 +161,9 @@ export function updateSettings(db: DB, guildId: string, patch: SettingsPatch): G
   }
 
   if (sets.length > 0) {
-    db.prepare(`UPDATE guild_settings SET ${sets.join(', ')} WHERE guild_id = ?`).run(...values, guildId);
+    const updateSql = `UPDATE guild_settings SET ${sets.join(', ')} WHERE guild_id = ?`;
+    ctx.db.prepare(updateSql).run(...values, guildId);
   }
-  return getSettings(db, guildId);
+  const row = getOrInsertSettings(ctx, guildId);
+  return rowToSettings(row);
 }

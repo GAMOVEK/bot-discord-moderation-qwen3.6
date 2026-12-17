@@ -1,12 +1,13 @@
 import { EmbedBuilder, type Guild, type GuildMember, type PartialGuildMember, type SendableChannels } from 'discord.js';
 import type { AppContext } from '../context.js';
+import type { DatabaseCache, DB } from '../db/index.js';
 import { getCase } from '../db/cases.js';
 import { getSettings } from '../db/settings.js';
 import { formatDuration } from './duration.js';
 
 /** Resolves the guild's configured mod log channel, or null when unset/unusable. */
 async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<SendableChannels | null> {
-  const settings = getSettings(ctx.db, guild.id);
+  const settings = getSettings(ctx, guild.id);
   if (!settings.modlogChannelId) return null;
   const channel = await guild.channels.fetch(settings.modlogChannelId).catch(() => null);
   if (!channel || !channel.isSendable()) return null;
@@ -16,7 +17,7 @@ async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<Send
 /** Posts a case embed to the mod log. Never throws: logging failures must not break moderation. */
 export async function postCaseLog(ctx: AppContext, guild: Guild, caseId: number): Promise<void> {
   try {
-    const row = getCase(ctx.db, guild.id, caseId);
+    const row = getCase(ctx, guild.id, caseId);
     if (!row) return;
     const channel = await resolveModlogChannel(ctx, guild);
     if (!channel) return;

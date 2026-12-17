@@ -1,4 +1,4 @@
-import type { DB } from './index.js';
+import type { AppContext } from '../context.js';
 
 export const CASE_TYPES = [
   'ban',
@@ -44,8 +44,8 @@ export interface NewCase {
   durationS?: number | null;
 }
 
-export function createCase(db: DB, input: NewCase): number {
-  const info = db
+export function createCase(ctx: AppContext, input: NewCase): number {
+  const info = ctx.db
     .prepare(
       'INSERT INTO cases (guild_id, type, user_id, moderator_id, reason, duration_s, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
@@ -61,40 +61,40 @@ export function createCase(db: DB, input: NewCase): number {
   return Number(info.lastInsertRowid);
 }
 
-export function getCase(db: DB, guildId: string, id: number): CaseRow | undefined {
-  return db
+export function getCase(ctx: AppContext, guildId: string, id: number): CaseRow | undefined {
+  return ctx.db
     .prepare('SELECT * FROM cases WHERE guild_id = ? AND id = ?')
     .get(guildId, id) as CaseRow | undefined;
 }
 
-export function listRecentCases(db: DB, guildId: string, limit: number): CaseRow[] {
-  return db
+export function listRecentCases(ctx: AppContext, guildId: string, limit: number): CaseRow[] {
+  return ctx.db
     .prepare('SELECT * FROM cases WHERE guild_id = ? ORDER BY id DESC LIMIT ?')
     .all(guildId, limit) as CaseRow[];
 }
 
-export function addWarning(db: DB, guildId: string, userId: string, caseId: number, reason: string | null): number {
-  const info = db
+export function addWarning(ctx: AppContext, guildId: string, userId: string, caseId: number, reason: string | null): number {
+  const info = ctx.db
     .prepare('INSERT INTO warnings (guild_id, user_id, case_id, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)')
     .run(guildId, userId, caseId, reason, Date.now());
   return Number(info.lastInsertRowid);
 }
 
-export function listActiveWarnings(db: DB, guildId: string, userId: string): WarningRow[] {
-  return db
+export function listActiveWarnings(ctx: AppContext, guildId: string, userId: string): WarningRow[] {
+  return ctx.db
     .prepare('SELECT * FROM warnings WHERE guild_id = ? AND user_id = ? AND active = 1 ORDER BY id')
     .all(guildId, userId) as WarningRow[];
 }
 
-export function countActiveWarnings(db: DB, guildId: string, userId: string): number {
-  const row = db
+export function countActiveWarnings(ctx: AppContext, guildId: string, userId: string): number {
+  const row = ctx.db
     .prepare('SELECT COUNT(*) AS n FROM warnings WHERE guild_id = ? AND user_id = ? AND active = 1')
     .get(guildId, userId) as { n: number };
   return row.n;
 }
 
-export function clearWarnings(db: DB, guildId: string, userId: string): number {
-  const info = db
+export function clearWarnings(ctx: AppContext, guildId: string, userId: string): number {
+  const info = ctx.db
     .prepare('UPDATE warnings SET active = 0 WHERE guild_id = ? AND user_id = ? AND active = 1')
     .run(guildId, userId);
   return info.changes;

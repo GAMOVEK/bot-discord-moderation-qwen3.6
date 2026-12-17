@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits } from 'discord.js';
+import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db/index.js';
 import { registerEvents } from './events/register.js';
@@ -13,9 +13,10 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
   ],
+  partials: [Partials.Channel],
 });
 
-registerEvents(client, { db });
+registerEvents(client, { db: db.db, cache: db.cache });
 
 client.login(config.token).catch((error) => {
   console.error('Failed to log in. Is DISCORD_TOKEN set correctly in .env?');

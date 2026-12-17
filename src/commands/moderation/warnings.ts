@@ -19,7 +19,7 @@ export function createWarningsCommand(ctx: AppContext): SlashCommand {
           return;
         }
         const user = interaction.options.getUser('member', true);
-        const warnings = listActiveWarnings(ctx.db, interaction.guild.id, user.id);
+        const warnings = listActiveWarnings(ctx, interaction.guild.id, user.id);
         if (warnings.length === 0) {
           await interaction.reply(`${user.tag} has no active warnings.`);
           return;

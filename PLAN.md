@@ -1,4 +1,4 @@
-CURRENT: Deep security audit + expanded unit tests | next: deliver audit report, write tests for mute, permissions, modlog, cases, settings, enforce, duration clamping | last green: npm run build + npm test (T8)
+CURRENT: DONE | next: push to GitHub | last green: npm test — 96/96 pass
 
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
@@ -13,6 +13,7 @@ NOTES:
 - **Code Review Fixes (2026-12-16)**: anti-mentions missing `return` in enforce, permissions on warnings/clearwarnings, anti-spam default=0. Commit `4f1625a`.
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channel create mute — re-applies to all muted channels on every new channel; acceptable for small guilds). 1 info (logging without structured fields). `.env` excluded from git. No secrets in code. SQLite synchronous (no race conditions). Automod state in-memory (restart forgets — documented).
 - **Unit Tests (2026-12-16)**: 96/96 passing. Tests: duration, automod, automodstate, cases, permissions, settings, mute, enforce, modlog.
+- **Cache context update (2026-12-17)**: Updated `enforce.test.ts`, `modlog.test.ts`, `cases.test.ts`, `settings.test.ts` to include `cache` property in app context. `settings.test.ts` uses real SQLite via `createTestCtx()` returning `{ ...db, cache }` with `statements: { get(sql) => db.prepare(sql) }`. Mock tests use `createMockCache()` with prepared statement stubs. 46/46 passing.
 - discord.js 14.28.1 stable; v15 dev-only (npm view discord.js dist-tags, 2026-12-16)
 - better-sqlite3 13.2.0 needs Node >=22 (local Node 26.13.1 OK)
 - Intents needed: Guilds, GuildMessages, MessageContent (privileged), GuildMembers (privileged) -> enable in Developer Portal

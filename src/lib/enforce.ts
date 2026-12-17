@@ -69,7 +69,7 @@ export async function applyAutomodAction(
   }
 
   const timeoutSeconds = action === 'timeout' ? (options.durationS ?? DEFAULT_TIMEOUT_SECONDS) : null;
-  const caseId = createCase(ctx.db, {
+  const caseId = createCase(ctx, {
     guildId: guild.id,
     type: `automod_${action}`,
     userId: member.id,

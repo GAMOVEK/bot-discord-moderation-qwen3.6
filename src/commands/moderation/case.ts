@@ -21,7 +21,7 @@ export function createCaseCommand(ctx: AppContext): SlashCommand {
           return;
         }
         const id = interaction.options.getInteger('case_id', true);
-        const record = getCase(ctx.db, interaction.guild.id, id);
+        const record = getCase(ctx, interaction.guild.id, id);
         if (!record) {
           await interaction.reply({ content: `Case #${id} not found in this server.`, ephemeral: true });
           return;

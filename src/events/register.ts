@@ -52,7 +52,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
 
   client.on(Events.MessageCreate, async (message) => {
     if (message.author.bot || !message.guild) return;
-    const settings = getSettings(ctx.db, message.guild.id);
+    const settings = getSettings(ctx, message.guild.id);
     if (!settings.automodEnabled) return;
     const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
     if (!member) return;
@@ -92,7 +92,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
 
   client.on(Events.GuildMemberAdd, async (member) => {
     await postJoinLog(ctx, member.guild, member);
-    const settings = getSettings(ctx.db, member.guild.id);
+    const settings = getSettings(ctx, member.guild.id);
     if (!settings.automodEnabled || !settings.antiRaid.enabled) return;
     const now = Date.now();
     const joins = state.recordJoin(member.guild.id, now);

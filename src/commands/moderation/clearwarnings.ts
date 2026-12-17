@@ -19,7 +19,7 @@ export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
           return;
         }
         const user = interaction.options.getUser('member', true);
-        const cleared = clearWarnings(ctx.db, interaction.guild.id, user.id);
+        const cleared = clearWarnings(ctx, interaction.guild.id, user.id);
         await interaction.reply(`Cleared ${cleared} active warning(s) for ${user.tag}.`);
       } catch (error) {
         console.error('clearwarnings command failed:', error);

@@ -25,7 +25,7 @@ export function createModlogCommand(ctx: AppContext): SlashCommand {
           return;
         }
         const channel = interaction.options.getChannel('channel', true);
-        updateSettings(ctx.db, interaction.guild.id, { modlogChannelId: channel.id });
+        updateSettings(ctx, interaction.guild.id, { modlogChannelId: channel.id });
         await interaction.reply(`Mod log channel set to ${channel}.`);
       } catch (error) {
         console.error('modlog command failed:', error);

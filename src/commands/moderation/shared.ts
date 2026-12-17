@@ -63,7 +63,7 @@ export async function runModerationAction(
     }
 
     const summary = await action.run(guild, member, reason);
-    const caseId = createCase(ctx.db, {
+    const caseId = createCase(ctx, {
       guildId: guild.id,
       type: action.type,
       userId: target.id,

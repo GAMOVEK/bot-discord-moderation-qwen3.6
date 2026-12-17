@@ -1,5 +1,6 @@
-import type { DB } from './db/index.js';
+import type { DatabaseCache, DB } from './db/index.js';
 
 export interface AppContext {
   db: DB;
+  cache: DatabaseCache;
 }

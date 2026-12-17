@@ -10,8 +10,35 @@ function createMockDB(): DB {
   return db;
 }
 
+function createMockCache(db: DB) {
+  const settingsRow = {
+    guild_id: '',
+    modlog_channel_id: null,
+    automod_enabled: 0,
+    anti_spam_enabled: 0,
+    anti_spam_max: 5,
+    anti_spam_window_s: 10,
+    anti_spam_action: 'timeout',
+    anti_spam_duration_s: 600,
+    anti_links_enabled: 0,
+    anti_links_action: 'delete',
+    anti_mentions_enabled: 0,
+    anti_mentions_max: 10,
+    anti_mentions_action: 'delete',
+    anti_raid_enabled: 0,
+    anti_raid_joins_per_min: 10,
+    anti_raid_action: 'kick',
+  };
+  const stmt = {
+    run: () => ({ lastInsertRowid: BigInt(1), changes: 1 }),
+    get: () => settingsRow,
+    all: () => [],
+  };
+  return { statements: { get(_sql: string) { return stmt; } } };
+}
+
 function createMockAppContext(db: DB = createMockDB()): AppContext {
-  return { db };
+  return { db, cache: createMockCache(db) };
 }
 
 function createMockUser(overrides: Partial<User> = {}): User {

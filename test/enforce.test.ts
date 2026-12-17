@@ -11,8 +11,12 @@ function createMockDB(): DB {
   return db;
 }
 
+function createMockCache(db: DB) {
+  return { statements: { get(_sql: string) { return db.prepare(_sql); } } };
+}
+
 function createMockAppContext(db: DB = createMockDB()): AppContext {
-  return { db };
+  return { db, cache: createMockCache(db) };
 }
 
 function createMockUser(overrides: Partial<User> = {}): User {
