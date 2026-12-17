@@ -35,3 +35,13 @@ test('formatDuration: breaks into w/d/h/m/s parts', () => {
   assert.equal(formatDuration(90061), '1d 1h 1m 1s');
   assert.equal(formatDuration(0), '0s');
 });
+
+test('formatDuration: weeks output', () => {
+  assert.equal(formatDuration(604800), '1w');
+  assert.equal(formatDuration(604800 + 86400), '1w 1d');
+});
+
+test('parseDuration: large valid durations', () => {
+  assert.equal(parseDuration('1w2d3h4m5s'), 1 * 604800 + 2 * 86400 + 3 * 3600 + 4 * 60 + 5);
+  assert.equal(parseDuration('28d'), MAX_TIMEOUT_SECONDS);
+});
