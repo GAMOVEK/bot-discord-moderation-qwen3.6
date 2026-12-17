@@ -66,6 +66,14 @@ interface SettingsRow {
   anti_raid_action: string;
 }
 
+/** Validates that an action string is one of the known AutoModAction values. */
+function validateAction(action: string): AutoModAction {
+  if (AUTOMOD_ACTIONS.includes(action as AutoModAction)) {
+    return action as AutoModAction;
+  }
+  throw new Error(`Invalid automod action "${action}". Expected one of: ${AUTOMOD_ACTIONS.join(', ')}`);
+}
+
 /**
  * Ensures a guild_settings row exists, then returns it.
  * Uses INSERT OR IGNORE + SELECT in a single transaction to avoid race conditions.
@@ -93,22 +101,22 @@ function rowToSettings(row: SettingsRow): GuildSettings {
       enabled: row.anti_spam_enabled === 1,
       max: row.anti_spam_max,
       windowS: row.anti_spam_window_s,
-      action: row.anti_spam_action as AutoModAction,
+      action: validateAction(row.anti_spam_action),
       durationS: row.anti_spam_duration_s,
     },
     antiLinks: {
       enabled: row.anti_links_enabled === 1,
-      action: row.anti_links_action as AutoModAction,
+      action: validateAction(row.anti_links_action),
     },
     antiMentions: {
       enabled: row.anti_mentions_enabled === 1,
       max: row.anti_mentions_max,
-      action: row.anti_mentions_action as AutoModAction,
+      action: validateAction(row.anti_mentions_action),
     },
     antiRaid: {
       enabled: row.anti_raid_enabled === 1,
       joinsPerMin: row.anti_raid_joins_per_min,
-      action: row.anti_raid_action as AutoModAction,
+      action: validateAction(row.anti_raid_action),
     },
   };
 }

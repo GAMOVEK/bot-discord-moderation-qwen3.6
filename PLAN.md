@@ -1,4 +1,4 @@
-CURRENT: DONE | next: DONE
+CURRENT: DONE | next: none — all tasks complete, 96/96 tests green
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -15,7 +15,7 @@ CURRENT: DONE | next: DONE
 - [x] T14 Permissions: add `setContexts` to all commands (guild-only), add `warn` command permission -- done when: `npm test` green
 - [x] T15 Commands: add `deferReply` for clear command, add audit trail for clearWarnings -- done when: `npm test` green
 - [x] T16 Tests: fix no-op `assert.equal(true, true)` in modlog/enforce, fix mute duplicate import -- done when: `npm test` green
-- [ ] T17 Push to GitHub -- done when: `git push origin main` succeeds
+- [x] T17 Push to GitHub -- done when: `git push origin main` succeeds
 
 NOTES:
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channelCreate mute), 1 info (logging). `.env` excluded.
@@ -24,3 +24,4 @@ NOTES:
 - **Deep DB Audit (2026-12-17)**: Research confirms `synchronous=NORMAL` for WAL, `busy_timeout` essential. 3 indexes needed. `updateSettings` calls getOrInsertSettings 3x. `enforce.ts` moderator fallback to '0'.
 - **Deep Permissions Audit (2026-12-17)**: No `setContexts` on slash commands. `warn` command has no `defaultMemberPermissions`. `clear` lacks `deferReply`. No audit trail for `clearWarnings`.
 - GitHub: https://github.com/GAMOVEK/bot-discord-moderation-qwen3.6 (public, main branch)
+- **Full code review (2026-12-18)**: All 24 source files + 13 test files read. No critical issues. Medium: mute sync on large servers (batch async needed), Muted role position unset, `rowToSettings` silent casts. Low: `afterCase` receives untrimmed reason, `joins_per_min` lacks min/max validation.

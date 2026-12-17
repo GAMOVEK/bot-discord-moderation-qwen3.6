@@ -80,7 +80,7 @@ export async function runModerationAction(
       reason: trimReason(reason),
       durationS: action.durationS ?? null,
     });
-    if (action.afterCase) await action.afterCase(caseId, guild, member, reason);
+    if (action.afterCase) await action.afterCase(caseId, guild, member, trimReason(reason));
     await postCaseLog(ctx, guild, caseId);
     await interaction.reply(`${summary} (case #${caseId})`);
   } catch (error) {

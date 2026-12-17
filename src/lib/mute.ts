@@ -37,8 +37,26 @@ export async function ensureMutedRole(guild: Guild): Promise<Role> {
   return guild.roles.create({
     name: MUTED_ROLE_NAME,
     permissions: [],
+    color: 0x5865f2,
     reason: 'Muted role for moderation',
   });
+}
+
+/** Batch size for channel overwrite updates to avoid blocking the event loop. */
+const MUTE_BATCH_SIZE = 50;
+
+/** Processes an array of channels in batches, awaiting each batch before starting the next. */
+async function applyBatch<T>(
+  channels: readonly T[],
+  process: (channel: T) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < channels.length; i += MUTE_BATCH_SIZE) {
+    const batch = channels.slice(i, i + MUTE_BATCH_SIZE);
+    await Promise.all(batch.map(process));
+    if (i + MUTE_BATCH_SIZE < channels.length) {
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+    }
+  }
 }
 
 export async function applyMute(guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
@@ -47,16 +65,17 @@ export async function applyMute(guild: Guild, member: GuildMember, reason: strin
     await member.roles.add(role, reason ?? undefined);
   }
   const types = new Set(MUTE_CHANNEL_TYPES);
-  for (const channel of guild.channels.cache.values()) {
-    if (!types.has(channel.type)) continue;
-    if (!('permissionOverwrites' in channel)) continue;
-    const overwrites = channel.permissionOverwrites;
+  const channels = Array.from(guild.channels.cache.values())
+    .filter((ch) => types.has(ch.type))
+    .filter((ch): ch is NonThreadGuildBasedChannel => 'permissionOverwrites' in ch);
+  await applyBatch(channels, async (ch) => {
+    const overwrites = ch.permissionOverwrites;
     if (overwrites.cache.has(role.id)) {
       await overwrites.edit(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
     } else {
       await overwrites.create(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
     }
-  }
+  });
 }
 
 export async function removeMute(guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
@@ -65,12 +84,14 @@ export async function removeMute(guild: Guild, member: GuildMember, reason: stri
   if (member.roles.cache.has(role.id)) {
     await member.roles.remove(role, reason ?? undefined);
   }
-  for (const channel of guild.channels.cache.values()) {
-    if (!('permissionOverwrites' in channel)) continue;
-    if (channel.permissionOverwrites.cache.has(role.id)) {
-      await channel.permissionOverwrites.delete(role.id, reason ?? undefined);
-    }
-  }
+  const channels = Array.from(guild.channels.cache.values())
+    .filter((ch): ch is NonThreadGuildBasedChannel => {
+      if (!('permissionOverwrites' in ch)) return false;
+      return ch.permissionOverwrites.cache.has(role.id);
+    });
+  await applyBatch(channels, async (ch) => {
+    await ch.permissionOverwrites.delete(role.id, reason ?? undefined);
+  });
 }
 
 /**
