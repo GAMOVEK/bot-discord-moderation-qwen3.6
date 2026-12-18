@@ -1,8 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PermissionFlagsBits } from 'discord.js';
-import { checkBotPermissions, checkTarget, type CheckResult } from '../src/lib/permissions.js';
-import { type Guild, type GuildMember } from 'discord.js';
+import { PermissionFlagsBits, type Guild, type GuildMember } from 'discord.js';
+import { checkBotPermissions, checkHierarchy, checkTarget, type CheckResult } from '../src/lib/permissions.js';
+
+function makeMockRole(position: number): { position: number; comparePositionTo: (other: { position: number }) => number } {
+  return {
+    position,
+    comparePositionTo: (other: { position: number }) => position - other.position,
+  };
+}
+
+function makeMockMember(rolePosition: number): GuildMember {
+  const role = makeMockRole(rolePosition);
+  return {
+    roles: { highest: role } as GuildMember['roles'],
+    id: `u-${rolePosition}`,
+    user: { bot: false, id: `u-${rolePosition}` } as GuildMember['user'],
+  } as GuildMember;
+}
+
+function makeMockGuild(
+  botRolePosition: number,
+  target: GuildMember,
+  moderator: GuildMember,
+  ownerId?: string,
+): Guild {
+  return {
+    ownerId: ownerId ?? 'owner',
+    members: {
+      me: makeMockMember(botRolePosition) as GuildMember,
+    } as Guild['members'],
+  } as Guild;
+}
 
 function createMockGuild(allowedNames: string[]): Guild {
   const bitFlags = new Set<number>();
@@ -121,4 +150,68 @@ test('checkTarget: undefined owner ID does not block', () => {
     id: 'u1',
   } as GuildMember;
   assert.deepEqual(checkTarget(member, 'mod1', undefined), { ok: true });
+});
+
+// ── checkHierarchy ──────────────────────────────────────────────────
+
+test('checkHierarchy: bot role above target — moderator above target passes', () => {
+  const target = makeMockMember(1);
+  const moderator = makeMockMember(2);
+  const guild = makeMockGuild(100, target, moderator);
+  const result = checkHierarchy(guild, target, moderator);
+  assert.deepEqual(result, { ok: true });
+});
+
+test('checkHierarchy: bot role above target — moderator below target fails', () => {
+  const target = makeMockMember(5);
+  const moderator = makeMockMember(3);
+  const guild = makeMockGuild(100, target, moderator);
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('higher'));
+});
+
+test('checkHierarchy: bot role below target fails regardless of moderator', () => {
+  const target = makeMockMember(200);
+  const moderator = makeMockMember(150);
+  const guild = makeMockGuild(100, target, moderator);
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('Move my role'));
+});
+
+test('checkHierarchy: Administrator does NOT bypass hierarchy check', () => {
+  const target = makeMockMember(5);
+  const moderator = makeMockMember(5);
+  // Even if the moderator has Administrator, equal role should fail
+  const guild = makeMockGuild(100, target, moderator);
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('higher'));
+});
+
+test('checkHierarchy: equal role positions are rejected (<= 0 check)', () => {
+  const target = makeMockMember(10);
+  const moderator = makeMockMember(10);
+  const guild = makeMockGuild(100, target, moderator);
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('higher'));
+});
+
+test('checkHierarchy: guild owner bypasses moderator hierarchy check', () => {
+  const target = makeMockMember(50);
+  const moderator = makeMockMember(1);
+  const guild = makeMockGuild(100, target, moderator, 'u-1');
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, true);
+});
+
+test('checkHierarchy: guild owner still subject to bot role check', () => {
+  const target = makeMockMember(200);
+  const moderator = makeMockMember(1);
+  const guild = makeMockGuild(100, target, moderator, 'u-1');
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('Move my role'));
 });

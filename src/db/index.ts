@@ -4,6 +4,8 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
+export const SCHEMA_VERSION = 2;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
   guild_id TEXT PRIMARY KEY,
@@ -27,9 +29,10 @@ CREATE TABLE IF NOT EXISTS guild_settings (
 CREATE TABLE IF NOT EXISTS cases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   guild_id TEXT NOT NULL,
-  type TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
   user_id TEXT NOT NULL,
   moderator_id TEXT NOT NULL,
+  channel_id TEXT,
   reason TEXT,
   duration_s INTEGER,
   created_at INTEGER NOT NULL
@@ -44,15 +47,70 @@ CREATE TABLE IF NOT EXISTS warnings (
   case_id INTEGER NOT NULL UNIQUE REFERENCES cases (id),
   reason TEXT,
   created_at INTEGER NOT NULL,
-  active INTEGER NOT NULL DEFAULT 1
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, active);
--- Index for FK lookups: warnings → cases.
--- Index for filtering cases by type within a guild.
 CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (guild_id, type);
--- Index for time-range queries on cases within a guild.
 CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
+
+CREATE TABLE IF NOT EXISTS automod_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_automod_events_guild ON automod_events (guild_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_automod_events_guild_user ON automod_events (guild_id, user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
 `;
+
+/**
+ * Runs schema creation and any pending migrations.
+ * Returns the applied version (or 0 if no migration was needed).
+ */
+export function ensureSchema(db: DB): number {
+  db.exec(SCHEMA);
+  return runMigrations(db);
+}
+
+/** Runs any pending migrations and returns the new version, or 0 if none applied. */
+function runMigrations(db: DB): number {
+  const currentVersion = db.prepare('SELECT version FROM migrations ORDER BY version DESC LIMIT 1').get() as
+    | { version: number }
+    | undefined;
+  const version = currentVersion?.version ?? 0;
+
+  if (version >= SCHEMA_VERSION) return 0;
+
+  // Migration 0 → 2: create automod_events + add channel_id to cases
+  if (version < 1) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS automod_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_automod_events_guild ON automod_events (guild_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_automod_events_guild_user ON automod_events (guild_id, user_id, created_at DESC);
+    `);
+    const hasChannelId = db
+      .prepare('PRAGMA table_info(cases)')
+      .all() as { name: string }[];
+    if (!hasChannelId.some((c) => c.name === 'channel_id')) {
+      db.exec('ALTER TABLE cases ADD COLUMN channel_id TEXT');
+    }
+  }
+
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(SCHEMA_VERSION, Date.now());
+  return SCHEMA_VERSION;
+}
 
 /** Typed prepared-statement cache keyed by SQL string. */
 export interface StatementCache {
@@ -92,8 +150,8 @@ export function openDatabase(path: string): { db: DB; cache: DatabaseCache } {
   db.pragma('journal_mode = WAL');
   // Enable foreign key constraints.
   db.pragma('foreign_keys = ON');
-  // Create schema.
-  db.exec(SCHEMA);
+  // Create schema and run migrations.
+  ensureSchema(db);
 
   // Additional performance pragmas for a moderation bot with many guilds.
   // Incremental vacuum: free disk space gradually.

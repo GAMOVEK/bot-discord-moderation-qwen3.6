@@ -22,6 +22,7 @@ export interface CaseRow {
   type: CaseType;
   user_id: string;
   moderator_id: string;
+  channel_id: string | null;
   reason: string | null;
   duration_s: number | null;
   created_at: number;
@@ -41,6 +42,7 @@ export interface NewCase {
   type: CaseType;
   userId: string;
   moderatorId: string;
+  channelId?: string | null;
   reason?: string | null;
   durationS?: number | null;
 }
@@ -48,13 +50,14 @@ export interface NewCase {
 export function createCase(ctx: AppContext, input: NewCase): number {
   const info = ctx.db
     .prepare(
-      'INSERT INTO cases (guild_id, type, user_id, moderator_id, reason, duration_s, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO cases (guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(
       input.guildId,
       input.type,
       input.userId,
       input.moderatorId,
+      input.channelId ?? null,
       input.reason ?? null,
       input.durationS ?? null,
       Date.now(),

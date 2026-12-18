@@ -1,5 +1,6 @@
 import type { AppContext } from '../context.js';
 import type { CaseRow } from '../db/cases.js';
+import type { AutomodEventRow } from '../db/automodEvents.js';
 import { pruneTimestamps } from './automod.js';
 
 /** Message timestamps are kept for this long to bound memory (rule windows are much smaller). */
@@ -70,6 +71,20 @@ export class AutomodState {
   }
 
   /**
+   * Seeds message timestamps from automod event records for anti-spam
+   * bootstrap resilience. Applies pruneTimestamps so stale entries are
+   * removed on startup.
+   */
+  seedMessages(events: AutomodEventRow[]): void {
+    for (const e of events) {
+      const key = `${e.guild_id}:${e.channel_id}:${e.user_id}`;
+      const previous = this.messageTimestamps.get(key) ?? [];
+      const pruned = pruneTimestamps([...previous, e.created_at], Date.now(), MESSAGE_KEEP_MS);
+      this.messageTimestamps.set(key, pruned);
+    }
+  }
+
+  /**
    * Populates in-memory state from recent automod cases stored in the database.
    * Only cases of automod types within the last BOOTSTRAP_LOOKBACK_MS are used.
    * Returns true if any state was seeded.
@@ -116,7 +131,20 @@ export function bootstrapAutomodState(state: AutomodState, ctx: AppContext, guil
         'automod_timeout',
         'automod_delete',
       ) as CaseRow[];
-    return state.bootstrap(cases);
+    const raidSeeded = state.bootstrap(cases);
+
+    // Also bootstrap anti-spam from automod_events.
+    try {
+      const { getRecentAutomodEvents } = require('../db/automodEvents.js');
+      const events = getRecentAutomodEvents(ctx, guildId);
+      if (events.length > 0) {
+        state.seedMessages(events);
+      }
+    } catch {
+      // automodEvents module may not exist in older schemas; ignore.
+    }
+
+    return raidSeeded;
   } catch (error) {
     console.error('Failed to bootstrap automod state:', error);
     return false;

@@ -225,17 +225,31 @@ test('Mute: success flow creates case', async () => {
   const targetUser = makeUser({ id: 'target1' });
   const lowRole = makeRole({ name: 'Low', position: 1 });
   const memberRolesCache = new Map([['@everyone', lowRole]]);
+  const roles = [lowRole];
+  const botRole = makeRole({ name: 'Bot', id: 'bot-role', position: 100 });
   const targetMember = makeMember({
     user: targetUser,
     guild: {} as any,
     roles: { highest: lowRole, cache: memberRolesCache as never } as never,
   });
+  const botMe = makeMember({
+    user: makeUser({ id: 'bot1', bot: true }),
+    roles: { highest: botRole, cache: roles } as any,
+    permissions: new Map([
+      [PermissionFlagsBits.Administrator, true],
+      [PermissionFlagsBits.ManageRoles, true],
+    ]),
+    guild: {} as any,
+  });
   const guild = makeGuild({
-    me: makeMember({
-      user: makeUser({ id: 'bot1', bot: true }),
-      guild: {} as any,
-      permissions: new Map([[PermissionFlagsBits.Administrator, true]]),
-    }),
+    me: botMe,
+    roles,
+    members: {
+      cache: new Map([
+        ['bot1', botMe],
+        ['target1', targetMember],
+      ]),
+    },
   });
   const interaction = makeInteraction({ guild, targetUser, targetMember });
   await cmd.execute(interaction as never);

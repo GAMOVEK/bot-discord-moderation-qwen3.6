@@ -14,9 +14,14 @@ import { AutomodState, bootstrapAutomodState } from '../lib/automodState.js';
 import { applyAutomodAction } from '../lib/enforce.js';
 import { applyMuteOverwriteToChannel } from '../lib/mute.js';
 import { postJoinLog, postLeaveLog } from '../lib/modlog.js';
+import { recordAutomodEvent } from '../db/automodEvents.js';
+import { cleanupOldData } from '../db/automodEvents.js';
 
 /** One-minute window used by the anti-raid rule. */
 const RAID_WINDOW_MS = 60_000;
+
+/** Interval for periodic cleanup of old automod events and cases (15 min). */
+const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
 /** Wires every bot event: command registration, slash commands, automod and mod logs. */
 export function registerEvents(client: Client, ctx: AppContext): void {
@@ -36,6 +41,18 @@ export function registerEvents(client: Client, ctx: AppContext): void {
     for (const guild of readyClient.guilds.cache.values()) {
       bootstrapAutomodState(state, ctx, guild.id);
     }
+
+    // Periodic cleanup of old automod events and cases (every 15 min).
+    const cleanupTimer = setInterval(() => {
+      try {
+        const result = cleanupOldData(ctx);
+        if (result.automodEvents > 0 || result.cases > 0 || result.warnings > 0) {
+          console.log(`Automod cleanup: ${result.automodEvents} events, ${result.cases} cases, ${result.warnings} warnings removed.`);
+        }
+      } catch (error) {
+        console.error('Automod cleanup failed:', error);
+      }
+    }, CLEANUP_INTERVAL_MS);
   });
 
   client.on(Events.InteractionCreate, async (interaction) => {
@@ -70,6 +87,8 @@ export function registerEvents(client: Client, ctx: AppContext): void {
 
     const spam = settings.antiSpam;
     if (spam.enabled) {
+      // Record event for anti-spam bootstrap resilience.
+      recordAutomodEvent(ctx, message.guild.id, message.channelId, message.author.id);
       const timestamps = state.recordMessage(message.guild.id, message.channelId, message.author.id, now);
       if (shouldTriggerSpam(timestamps, now, spam.windowS, spam.max)) {
         await applyAutomodAction(ctx, message.guild, member, spam.action, 'Automod: message spam detected', {

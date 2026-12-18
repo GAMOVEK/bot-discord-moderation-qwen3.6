@@ -25,18 +25,19 @@ export function checkTarget(target: GuildMember, moderatorId: string, guildOwner
 }
 
 /**
- * Hierarchy checks: the bot role must be above the target's highest role
- * (unless the bot has Administrator), and the human moderator must be above
- * the target's highest role (unless they are the guild owner).
+ * Hierarchy checks: the moderator must have a strictly higher role than the
+ * target (unless they are the guild owner). The bot's role must also be above
+ * the target's — Administrator does NOT bypass this check, because role
+ * hierarchy is a separate concern from raw permissions.
  */
 export function checkHierarchy(guild: Guild, target: GuildMember, moderator: GuildMember): CheckResult {
   const me = guild.members.me;
-  if (me && !me.permissions.has(PermissionFlagsBits.Administrator)) {
+  if (me) {
     if (target.roles.highest.comparePositionTo(me.roles.highest) >= 0) {
       return { ok: false, reason: "The target's highest role is not below my highest role. Move my role higher." };
     }
   }
-  if (moderator.id !== guild.ownerId && moderator.roles.highest.comparePositionTo(target.roles.highest) < 0) {
+  if (moderator.id !== guild.ownerId && moderator.roles.highest.comparePositionTo(target.roles.highest) <= 0) {
     return { ok: false, reason: "Your highest role must be higher than the target's highest role." };
   }
   return { ok: true };

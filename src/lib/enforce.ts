@@ -6,6 +6,7 @@ import { postCaseLog } from './modlog.js';
 import { checkBotPermissions } from './permissions.js';
 import { MAX_REASON_LENGTH_API } from './constants.js';
 import { retryWithBackoff } from './backoff.js';
+import { recordAutomodEvent } from '../db/automodEvents.js';
 
 const REQUIRED_PERMISSIONS: Record<AutoModAction, readonly PermissionsString[]> = {
   delete: ['ManageMessages'],
@@ -79,11 +80,18 @@ export async function applyAutomodAction(
     console.warn(`automod "${action}" skipped: bot not seen in guild ${guild.id}`);
     return null;
   }
+
+  // Record the event for anti-spam bootstrap resilience.
+  if (options.message) {
+    recordAutomodEvent(ctx, guild.id, options.message.channelId, member.id);
+  }
+
   const caseId = createCase(ctx, {
     guildId: guild.id,
     type: `automod_${action}`,
     userId: member.id,
     moderatorId: me.user.id,
+    channelId: options.message?.channelId ?? null,
     reason: trimmedReason,
     durationS: timeoutSeconds,
   });

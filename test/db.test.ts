@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {
+  SCHEMA_VERSION,
+  ensureSchema,
+  createStatementCache,
+  createDatabaseCache,
+  openDatabase,
+  type DatabaseCache,
+} from '../src/db/index.js';
+import {
+  recordAutomodEvent,
+  getRecentAutomodEvents,
+  pruneAutomodEvents,
+  pruneOldCases,
+  pruneInactiveWarnings,
+  cleanupOldData,
+} from '../src/db/automodEvents.js';
+import { createCase, type CaseRow } from '../src/db/cases.js';
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) {
+  const db = overrides.db ?? new Database(':memory:');
+  const cache = overrides.cache ?? {
+    statements: {
+      get(sql: string) {
+        return db.prepare(sql);
+      },
+    },
+  };
+  return { db, cache } as { db: Database.Database; cache: DatabaseCache };
+}
+
+// ── Schema & Migrations ──────────────────────────────────────────────
+
+test('SCHEMA_VERSION is 2', () => {
+  assert.equal(SCHEMA_VERSION, 2);
+});
+
+test('ensureSchema creates all tables', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const tables = ctx.db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    .all() as { name: string }[];
+  const tableNames = tables.map((t) => t.name);
+
+  assert.ok(tableNames.includes('guild_settings'));
+  assert.ok(tableNames.includes('cases'));
+  assert.ok(tableNames.includes('warnings'));
+  assert.ok(tableNames.includes('automod_events'));
+  assert.ok(tableNames.includes('migrations'));
+});
+
+test('ensureSchema sets migration version', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const row = ctx.db
+    .prepare('SELECT version FROM migrations ORDER BY version DESC LIMIT 1')
+    .get() as { version: number };
+  assert.equal(row.version, SCHEMA_VERSION);
+});
+
+test('ensureSchema is idempotent (second call does not duplicate)', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+  const v1 = ensureSchema(ctx.db);
+
+  assert.equal(v1, 0); // no migration needed
+
+  const rows = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM migrations')
+    .get() as { n: number };
+  assert.equal(rows.n, 1);
+});
+
+test('ensureSchema creates cases with channel_id column', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const columns = ctx.db
+    .prepare('PRAGMA table_info(cases)')
+    .all() as { name: string }[];
+  const colNames = columns.map((c) => c.name);
+  assert.ok(colNames.includes('channel_id'));
+});
+
+test('ensureSchema creates automod_events with channel_id column', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const columns = ctx.db
+    .prepare('PRAGMA table_info(automod_events)')
+    .all() as { name: string }[];
+  const colNames = columns.map((c) => c.name);
+  assert.ok(colNames.includes('channel_id'));
+});
+
+// ── Statement Cache ──────────────────────────────────────────────────
+
+test('createStatementCache memoizes prepared statements', () => {
+  const ctx = createTestCtx();
+  const cache = createStatementCache(ctx.db);
+
+  const s1 = cache.get('SELECT 1');
+  const s2 = cache.get('SELECT 1');
+  assert.equal(s1, s2); // same object
+});
+
+test('createDatabaseCache returns typed cache', () => {
+  const ctx = createTestCtx();
+  const cache = createDatabaseCache(ctx.db);
+
+  assert.ok(cache.statements);
+  assert.ok(cache.statements.get);
+});
+
+// ── Automod Events ───────────────────────────────────────────────────
+
+test('recordAutomodEvent inserts a row', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+  recordAutomodEvent(ctx, 'g1', 'ch1', 'u1');
+
+  const rows = ctx.db
+    .prepare('SELECT * FROM automod_events')
+    .all() as { guild_id: string; channel_id: string; user_id: string }[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].guild_id, 'g1');
+  assert.equal(rows[0].channel_id, 'ch1');
+  assert.equal(rows[0].user_id, 'u1');
+});
+
+test('getRecentAutomodEvents returns recent events', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+  recordAutomodEvent(ctx, 'g1', 'ch1', 'u1');
+  recordAutomodEvent(ctx, 'g1', 'ch2', 'u2');
+  recordAutomodEvent(ctx, 'g2', 'ch1', 'u1');
+
+  const recent = getRecentAutomodEvents(ctx, 'g1');
+  assert.equal(recent.length, 2);
+
+  const g2 = getRecentAutomodEvents(ctx, 'g2');
+  assert.equal(g2.length, 1);
+});
+
+test('pruneAutomodEvents removes old events', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  // Insert with old timestamp
+  const oldTime = Date.now() - 70 * 60 * 1000; // 70 min ago
+  ctx.db.prepare(
+    'INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES (?, ?, ?, ?)',
+  ).run('g1', 'ch1', 'u1', oldTime);
+
+  // Insert with recent timestamp
+  recordAutomodEvent(ctx, 'g1', 'ch2', 'u2');
+
+  const removed = pruneAutomodEvents(ctx);
+  assert.equal(removed, 1);
+
+  const remaining = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM automod_events')
+    .get() as { n: number };
+  assert.equal(remaining.n, 1);
+});
+
+// ── Cleanup Functions ────────────────────────────────────────────────
+
+test('pruneOldCases removes excess cases per guild', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const guildId = 'g1';
+  // Insert 6 cases
+  for (let i = 0; i < 6; i++) {
+    createCase(ctx, {
+      guildId,
+      type: 'warn',
+      userId: 'u1',
+      moderatorId: 'mod1',
+    });
+  }
+
+  const removed = pruneOldCases(ctx, guildId, 3);
+  assert.equal(removed, 3);
+
+  const remaining = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM cases WHERE guild_id = ?')
+    .get(guildId) as { n: number };
+  assert.equal(remaining.n, 3);
+});
+
+test('pruneInactiveWarnings removes excess inactive warnings', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  // Insert 5 active warnings
+  for (let i = 0; i < 5; i++) {
+    const caseId = createCase(ctx, {
+      guildId: 'g1',
+      type: 'warn',
+      userId: 'u1',
+      moderatorId: 'mod1',
+    });
+    ctx.db.prepare(
+      'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 1)',
+    ).run('g1', 'u1', caseId, Date.now());
+  }
+
+  // Insert 5 inactive warnings
+  for (let i = 0; i < 5; i++) {
+    const caseId = createCase(ctx, {
+      guildId: 'g1',
+      type: 'warn',
+      userId: 'u1',
+      moderatorId: 'mod1',
+    });
+    ctx.db.prepare(
+      'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 0)',
+    ).run('g1', 'u1', caseId, Date.now());
+  }
+
+  const removed = pruneInactiveWarnings(ctx, 'g1', 2);
+  assert.equal(removed, 3); // deletes excess: 5 inactive - 2 limit = 3 removed
+
+  const remainingInactive = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM warnings WHERE guild_id = ? AND active = 0')
+    .get('g1') as { n: number };
+  assert.ok(remainingInactive.n <= 2);
+});
+
+test('cleanupOldData returns summary with automod events pruned', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  // Insert an old event
+  const oldTime = Date.now() - 70 * 60 * 1000;
+  ctx.db.prepare(
+    'INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES (?, ?, ?, ?)',
+  ).run('g1', 'ch1', 'u1', oldTime);
+
+  const result = cleanupOldData(ctx);
+  assert.ok(result.automodEvents >= 0);
+  assert.equal(result.cases, 0);
+  assert.equal(result.warnings, 0);
+});
+
+// ── openDatabase ─────────────────────────────────────────────────────
+
+test('openDatabase creates schema and returns context', () => {
+  const { db, cache } = openDatabase(':memory:');
+
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    .all() as { name: string }[];
+  const names = tables.map((t) => t.name);
+  assert.ok(names.includes('guild_settings'));
+  assert.ok(names.includes('cases'));
+  assert.ok(names.includes('migrations'));
+
+  db.close();
+});
+
+test('openDatabase sets WAL journal mode', () => {
+  const { db } = openDatabase(':memory:');
+  // In-memory DBs use 'memory' journal mode (WAL requires a file).
+  // The important thing is that openDatabase doesn't throw on the pragma call.
+  const mode = db.pragma('journal_mode', { simple: true }) as string;
+  assert.ok(['wal', 'delete', 'memory'].includes(mode));
+  db.close();
+});

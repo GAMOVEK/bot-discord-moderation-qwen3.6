@@ -1,5 +1,5 @@
-CURRENT: T37 DONE | next: T38 Priority 3 tests: SQLite integration
-last green: npm test (191/191 passing, 0 failures)
+CURRENT: DONE | next: commit all changes
+last green: npm test (214/214 passing, 0 failures)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -37,8 +37,17 @@ last green: npm test (191/191 passing, 0 failures)
 - [x] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
 - [x] T36 Priority 3 tests: permission/bypass integration tests (all commands) -- done when: 20+ new tests, all green
 - [x] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: 37 new tests, all green
-- [ ] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
-- [ ] T39 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
+- [x] T38 Audit 3: `checkHierarchy` — supprimer bypass Administrator (Défaut 1) -- done when: hiérarchie toujours vérifiée même avec Admin, tests verts
+- [x] T39 Audit 3: `checkHierarchy` — `<= 0` au lieu de `< 0` pour rôle égal (Défaut 2) -- done when: rôle égal = refus, tests verts
+- [x] T40 Audit 3: `clearwarnings` utiliser `moderator.id` au lieu de bot ID dans `checkTarget` (Défaut 9) -- done when: self-check du modérateur fonctionne, tests verts
+- [x] T41 Audit 3: anti-spam bootstrap depuis DB (Défaut 5) -- done when: `AutomodState` tracke timestamps messages, bootstrap sur startup, tests verts
+- [x] T42 Audit 3: prune in-memory timestamps sur bootstrap (Défaut 10) -- done when: `pruneTimestamps` appliqué sur startup, tests verts
+- [x] T43 Audit 3: nettoyage cases/warnings avec TTL (Défaut 6) -- done when: fonction `cleanupOldData` avec config TTL, tests verts
+- [x] T44 Audit 3: système de migrations SQLite (Défaut 7) -- done when: version tracking, migrations appliquées, tests verts
+- [x] T45 Audit 3: lock anti-race automod (Défaut 8) -- done when: lock par channel+user, tests verts concurrence
+- [x] T46 Audit 3: README, PROJECT.md, PLAN.md à jour -- done when: docs correspondent au code
+- [x] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
+- [x] T39 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
 - [ ] T40 Priority 4 performance: measure and optimize hot paths (enforce, mute, automod) -- done when: benchmarks, all green
 
 NOTES:

@@ -101,7 +101,7 @@ export function makeGuild(overrides: {
   const roles = overrides.roles ?? [];
   const everyoneRole = makeRole({ name: '@everyone', id: 'everyone', position: 0 });
   const mutedRole = makeRole({ name: 'Muted', id: 'muted-role', position: 1 });
-  const botRole = makeRole({ name: 'Bot', id: 'bot-role', position: 5 });
+  const botRole = makeRole({ name: 'Bot', id: 'bot-role', position: 100 });
   roles.push(mutedRole, botRole);
   const moderatorRole = makeRole({ name: 'Mod', id: 'mod-role', position: 4 });
   roles.push(moderatorRole);
@@ -112,7 +112,17 @@ export function makeGuild(overrides: {
     makeMember({
       user: meUser,
       roles: { highest: botRole, cache: roles } as any,
-      permissions: new Map([[PermissionFlagsBits.Administrator, true]]),
+      permissions: new Map([
+        [PermissionFlagsBits.Administrator, true],
+        [PermissionFlagsBits.BanMembers, true],
+        [PermissionFlagsBits.KickMembers, true],
+        [PermissionFlagsBits.ModerateMembers, true],
+        [PermissionFlagsBits.ManageRoles, true],
+        [PermissionFlagsBits.ManageMessages, true],
+        [PermissionFlagsBits.SendMessages, true],
+        [PermissionFlagsBits.EmbedLinks, true],
+        [PermissionFlagsBits.ManageGuild, true],
+      ]),
       guild: {} as Guild,
     });
 
@@ -225,9 +235,9 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
     return {
       run: (...args: any[]) => {
         if (sql.includes('INSERT INTO cases')) {
-          const [guildId, type, userId, moderatorId, reason, durationS] = args;
+          const [guildId, type, userId, moderatorId, channelId, reason, durationS] = args;
           const id = nextCaseId++;
-          cases.push({ type, userId, guildId, moderatorId, reason, durationS, id });
+          cases.push({ type, userId, guildId, moderatorId, channelId, reason, durationS, id });
           return { lastInsertRowid: id } as any;
         }
         if (sql.includes('INSERT INTO warnings')) {
@@ -287,6 +297,7 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
             userId: match.userId,
             moderator_id: match.moderatorId,
             moderatorId: match.moderatorId,
+            channel_id: match.channelId ?? null,
             reason: match.reason,
             duration_s: match.durationS,
             durationS: match.durationS,

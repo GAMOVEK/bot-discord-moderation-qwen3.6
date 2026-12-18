@@ -26,12 +26,12 @@ export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
           await interaction.reply({ content: 'Could not resolve the member.', ephemeral: true });
           return;
         }
-        const targetCheck = checkTarget(member, interaction.guild.members.me!.id, interaction.guild.ownerId);
+        const moderator = interaction.member;
+        const targetCheck = checkTarget(member, moderator.id, interaction.guild.ownerId);
         if (!targetCheck.ok) {
           await interaction.reply({ content: targetCheck.reason, ephemeral: true });
           return;
         }
-        const moderator = interaction.member;
         const hierarchyCheck = checkHierarchy(interaction.guild, member, moderator);
         if (!hierarchyCheck.ok) {
           await interaction.reply({ content: hierarchyCheck.reason, ephemeral: true });
