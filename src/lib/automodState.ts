@@ -8,6 +8,11 @@ const JOIN_KEEP_MS = 60 * 1000;
 /**
  * In-memory timestamp tracking for automod rules. State is intentionally not
  * persisted: restarting the bot forgets recent activity.
+ *
+ * Known limitation: after a restart, the first 60 seconds are unprotected
+ * against raids (anti-raid counters start empty). Spammers can exploit this
+ * brief window. Consider a quick-start check against the database for
+ * frequent raid patterns on production deployments.
  */
 export class AutomodState {
   private readonly messageTimestamps = new Map<string, number[]>();

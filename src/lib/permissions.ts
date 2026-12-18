@@ -17,9 +17,10 @@ export function checkBotPermissions(guild: Guild, required: readonly Permissions
   return { ok: true };
 }
 
-export function checkTarget(target: GuildMember, moderatorId: string): CheckResult {
+export function checkTarget(target: GuildMember, moderatorId: string, guildOwnerId?: string): CheckResult {
   if (target.user.bot) return { ok: false, reason: 'Bots cannot be moderated.' };
   if (target.id === moderatorId) return { ok: false, reason: 'You cannot moderate yourself.' };
+  if (guildOwnerId && target.id === guildOwnerId) return { ok: false, reason: 'You cannot moderate the server owner.' };
   return { ok: true };
 }
 

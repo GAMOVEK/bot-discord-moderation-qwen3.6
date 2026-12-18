@@ -219,3 +219,19 @@ test('applyAutomodAction: delete without message returns null', async () => {
 
   assert.equal(caseId, null);
 });
+
+// ── applyAutomodAction: owner protection (T30) ─────────────────
+
+test('applyAutomodAction: skips guild owner via explicit check', async () => {
+  const { db, cases } = mockDbWithCases(createMockDB());
+  const ctx = createMockAppContext(db);
+  const guild = createMockGuild({ ownerId: 'owner123' });
+  const member = createMockMember({
+    guild,
+    user: createMockUser({ id: 'owner123' }),
+  });
+
+  const caseId = await applyAutomodAction(ctx, guild, member, 'ban', 'Should skip owner');
+
+  assert.equal(caseId, null, 'should skip automod action for guild owner');
+});

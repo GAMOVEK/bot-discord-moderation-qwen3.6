@@ -73,3 +73,52 @@ test('checkTarget: allows valid member', () => {
   } as GuildMember;
   assert.deepEqual(checkTarget(member, 'mod1'), { ok: true });
 });
+
+test('checkTarget: blocks guild owner when owner ID provided', () => {
+  const member = {
+    user: { bot: false, id: 'owner-id' } as GuildMember['user'],
+    id: 'owner-id',
+  } as GuildMember;
+  assert.deepEqual(checkTarget(member, 'mod1', 'owner-id'), {
+    ok: false,
+    reason: 'You cannot moderate the server owner.',
+  });
+});
+
+test('checkTarget: allows non-owner when owner ID provided but target differs', () => {
+  const member = {
+    user: { bot: false, id: 'u1' } as GuildMember['user'],
+    id: 'u1',
+  } as GuildMember;
+  assert.deepEqual(checkTarget(member, 'mod1', 'owner-id'), { ok: true });
+});
+
+test('checkTarget: bot check takes priority over owner check', () => {
+  const member = {
+    user: { bot: true, id: 'bot-owner' } as GuildMember['user'],
+    id: 'bot-owner',
+  } as GuildMember;
+  assert.deepEqual(checkTarget(member, 'mod1', 'bot-owner'), {
+    ok: false,
+    reason: 'Bots cannot be moderated.',
+  });
+});
+
+test('checkTarget: self-moderation takes priority over owner check', () => {
+  const member = {
+    user: { bot: false, id: 'self-owner' } as GuildMember['user'],
+    id: 'self-owner',
+  } as GuildMember;
+  assert.deepEqual(checkTarget(member, 'self-owner', 'self-owner'), {
+    ok: false,
+    reason: 'You cannot moderate yourself.',
+  });
+});
+
+test('checkTarget: undefined owner ID does not block', () => {
+  const member = {
+    user: { bot: false, id: 'u1' } as GuildMember['user'],
+    id: 'u1',
+  } as GuildMember;
+  assert.deepEqual(checkTarget(member, 'mod1', undefined), { ok: true });
+});

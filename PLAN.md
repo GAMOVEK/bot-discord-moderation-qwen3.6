@@ -1,4 +1,5 @@
-CURRENT: DONE | next: none — all tasks complete, 96/96 tests green
+CURRENT: T29 Priority 1 — Security: permissions, hierarchy, owner protection | next: fix checkTarget, enforce, clearwarnings
+last green: npm test (96/96)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -27,6 +28,18 @@ CURRENT: DONE | next: none — all tasks complete, 96/96 tests green
 - [x] T26 Fix 9: Index idx_cases_created_at → (guild_id, created_at) -- done when: `npm test` green
 - [x] T27 Second audit: audit /clear, checkTarget /clearwarnings, escape mentions, hierarchy check, modlog validation, getOrInsertSettings error -- done when: `npm test` green
 - [x] T28 Optimize getOrInsertSettings with RETURNING (SQLite 3.35+) -- done when: `npm test` green
+- [ ] T29 Priority 1 security: `checkTarget` add guild owner protection + tests -- done when: `checkTarget` blocks owner, tests pass
+- [ ] T30 Priority 1 security: `enforce.ts` add explicit guild owner bypass + tests -- done when: automod skips owner, tests pass
+- [ ] T31 Priority 1 security: `clearwarnings` add `checkHierarchy` + test -- done when: hierarchy verified, test passes
+- [ ] T32 Priority 2 reliability: automodState anti-raid restart resilience + tests -- done when: bounded stale state, tests pass
+- [ ] T33 Priority 2 reliability: prevent duplicate automod actions on same message/event -- done when: dedup logic, tests pass
+- [ ] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions -- done when: retry with delay, tests pass
+- [ ] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
+- [ ] T36 Priority 3 tests: permission/bypass integration tests (all commands) -- done when: 20+ new tests, all green
+- [ ] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: coverage, all green
+- [ ] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
+- [ ] T39 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
+- [ ] T40 Priority 4 performance: measure and optimize hot paths (enforce, mute, automod) -- done when: benchmarks, all green
 
 NOTES:
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channelCreate mute), 1 info (logging). `.env` excluded.

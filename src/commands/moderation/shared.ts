@@ -57,7 +57,7 @@ export async function runModerationAction(
       return;
     }
 
-    const targetCheck = checkTarget(member, moderator.id);
+    const targetCheck = checkTarget(member, moderator.id, guild.ownerId);
     if (!targetCheck.ok) {
       await interaction.reply({ content: targetCheck.reason, ephemeral: true });
       return;

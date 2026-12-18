@@ -36,6 +36,7 @@ export async function applyAutomodAction(
   options: AutomodOptions = {},
 ): Promise<number | null> {
   if (member.permissions.has(PermissionFlagsBits.ManageGuild)) return null;
+  if (member.id === guild.ownerId) return null;
 
   const trimmedReason = reason.length > MAX_REASON_LENGTH_API ? reason.slice(0, MAX_REASON_LENGTH_API) : reason;
 

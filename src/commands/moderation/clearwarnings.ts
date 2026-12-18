@@ -2,7 +2,7 @@ import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder, type 
 import type { AppContext } from '../../context.js';
 import { clearWarnings, createCase } from '../../db/cases.js';
 import { postCaseLog } from '../../lib/modlog.js';
-import { checkBotPermissions, checkTarget } from '../../lib/permissions.js';
+import { checkBotPermissions, checkHierarchy, checkTarget } from '../../lib/permissions.js';
 import type { SlashCommand } from '../types.js';
 
 export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
@@ -26,9 +26,15 @@ export function createClearWarningsCommand(ctx: AppContext): SlashCommand {
           await interaction.reply({ content: 'Could not resolve the member.', ephemeral: true });
           return;
         }
-        const targetCheck = checkTarget(member, interaction.guild.members.me!.id);
+        const targetCheck = checkTarget(member, interaction.guild.members.me!.id, interaction.guild.ownerId);
         if (!targetCheck.ok) {
           await interaction.reply({ content: targetCheck.reason, ephemeral: true });
+          return;
+        }
+        const moderator = interaction.member;
+        const hierarchyCheck = checkHierarchy(interaction.guild, member, moderator);
+        if (!hierarchyCheck.ok) {
+          await interaction.reply({ content: hierarchyCheck.reason, ephemeral: true });
           return;
         }
         const cleared = clearWarnings(ctx, interaction.guild.id, member.id);
