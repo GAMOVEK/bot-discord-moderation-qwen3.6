@@ -4,7 +4,7 @@ Bot de modération Discord en TypeScript (discord.js 14 + SQLite) : ban, kick, t
 
 ## Prérequis
 
-- Node.js >= 22
+- Node.js >= 26.15.1
 - Un bot Discord : https://discord.com/developers/applications
 
 ## Configuration du bot (Developer Portal)
@@ -77,9 +77,9 @@ Actions possibles : `delete`, `timeout`, `kick`, `ban`.
 
 Notes :
 - Les membres avec la permission *Gérer le serveur* ne sont jamais sanctionnés par l'auto-mod.
-- L'état de l'anti-spam/anti-raid est en mémoire : il est oublié au redémarrage du bot.
+- L'état de l'anti-spam/anti-raid est reconstruit au démarrage depuis la base SQLite : les événements récents sont restaurés, donc la détection survit aux redémarrages du bot.
 
 ## Données
 
-- SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`.
+- SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`, `automod_events`.
 - Le rôle « Muted » est créé au premier `/mute` s'il n'existe pas ; ses overwrites sont réappliqués aux nouveaux salons.

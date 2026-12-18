@@ -4,7 +4,7 @@
 Discord moderation bot: slash commands (ban/kick/timeout/mute/warn/clear), case system with SQLite storage, modlog channel, auto-moderation (anti-spam, anti-links, anti-mentions, anti-raid).
 
 ## Stack
-- Node.js 26.13.1 (local), engines >=22
+- Node.js >= 26.15.1 (engines, see package.json); local dev environment runs v26.13.1
 - TypeScript 7.0.2 (strict, NodeNext ESM)
 - discord.js 14.28.1 (v14 stable; v15 = dev builds only, not for production)
 - better-sqlite3 13.2.0 (synchronous SQLite, N-API prebuilds)
