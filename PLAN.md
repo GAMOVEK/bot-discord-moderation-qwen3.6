@@ -1,5 +1,5 @@
-CURRENT: T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) | next: read T37 requirements
-last green: npm test (154/154)
+CURRENT: T37 DONE | next: T38 Priority 3 tests: SQLite integration
+last green: npm test (191/191 passing, 0 failures)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -36,7 +36,7 @@ last green: npm test (154/154)
 - [x] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions — done when: retry with delay, tests pass
 - [x] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
 - [x] T36 Priority 3 tests: permission/bypass integration tests (all commands) -- done when: 20+ new tests, all green
-- [ ] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: coverage, all green
+- [x] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: 37 new tests, all green
 - [ ] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
 - [ ] T39 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
 - [ ] T40 Priority 4 performance: measure and optimize hot paths (enforce, mute, automod) -- done when: benchmarks, all green
@@ -59,3 +59,4 @@ NOTES:
 - **T34 (2026-12-18)**: `retryWithBackoff()` wraps Discord API calls in `enforce.ts` with exponential backoff and jitter for 429 rate-limit errors. `isRateLimitError()` detects 429 by `code`, `status`, or `statusCode` with message validation. Constants: `MAX_RETRIES=3`, `RETRY_BASE_DELAY_MS=1500`. Applied to delete/timeout/kick/ban API calls. 8 new tests in `backoff.test.ts`.
 - **T35 (2026-12-18)**: All Discord API calls in `modlog.ts` (`postCaseLog`, `postJoinLog`, `postLeaveLog`) wrapped with `retryWithBackoff()` to ensure modlog consistency with sanction actions. If the modlog send fails temporarily, it retries instead of silently dropping the log entry.
 - **T36 (2026-12-18)**: 26 integration tests in `test/commands-integration.test.ts` covering ban, kick, timeout, mute, warn, warnings, clear, clearwarnings, case CRUD, checkHierarchy, checkTarget bypasses, and automod state. 154/154 tests passing. Fixes: bot Administrator bypass for hierarchy check, Map-based roles cache with `.has()` for mute, mock DB settings round-trip.
+- **T37 (2026-12-18)**: 37 automod integration tests in `test/automod-integration.test.ts` covering `applyAutomodAction` (spam, links, mentions, raid actions), `AutomodState` dedup/bootstrap/recordMessage/recordJoin/pruneTimestamps, `AutomodState` message ID dedup, `containsLink`, `countMentions`, `exceedsLimit`, `shouldTriggerSpam`, `shouldTriggerRaid`, automod command subcommands (status, toggle, spam, links, mentions, raid), guild owner/ManageGuild/permission bypasses, and case storage verification. **Fixes**: (1) `mockDbWithCases` closure state shared across guilds — replaced single `mockSettings` object with `Map<guildId, settings>` so each guild has isolated settings; (2) `delete` action requires `options.message` — added mock message with `delete()` async method; (3) Status command assertions: reply uses markdown bold (`**Auto-moderation:**`) — updated assertions to match actual format. 191/191 tests passing.

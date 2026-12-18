@@ -103,6 +103,9 @@ function isRaidCase(type: string): boolean {
  * Logs errors but never throws so bot startup is not blocked.
  */
 export function bootstrapAutomodState(state: AutomodState, ctx: AppContext, guildId: string): boolean {
+  if (!ctx.db?.prepare) {
+    return false;
+  }
   try {
     const cases = ctx.db
       .prepare('SELECT * FROM cases WHERE guild_id = ? AND type IN (?, ?, ?, ?) ORDER BY id DESC LIMIT 50')

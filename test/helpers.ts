@@ -15,6 +15,14 @@ import type { DB } from '../src/db/index.js';
 import type { AppContext } from '../src/context.js';
 import type { SlashCommand } from '../src/commands/types.js';
 
+// ── Helpers ─────────────────────────────────────────────────────
+
+const mockChannel = {
+  id: 'ch1',
+  isSendable: async () => true,
+  send: async () => ({ id: 'msg1' }) as never,
+} as never;
+
 // ── Role / Guild helpers ───────────────────────────────────────
 
 export function makeRole(overrides: Partial<Role> = {}): Role {
@@ -151,7 +159,7 @@ export function makeGuild(overrides: {
     } as Guild['members'],
     channels: {
       cache: [],
-      fetch: async () => ({ id: 'ch1' } as GuildChannel),
+      fetch: async () => mockChannel,
     } as Guild['channels'],
   } as unknown as Guild;
 }
@@ -170,17 +178,49 @@ export function createMockAppContext(db: DB = createMockDB()): AppContext {
   return { db, cache: createMockCache(db) };
 }
 
-export function mockDbWithCases(db: DB): { cases: { type: string; userId: string; guildId: string; moderatorId: string; reason: string | null; durationS: number | null; id: number }[]; db: DB } {
+export function mockDbWithCases(db: DB): { cases: { type: string; userId: string; guildId: string; moderatorId: string; reason: string | null; durationS: number | null; id: number }[]; settings: Map<string, Record<string, any>>; db: DB } {
   const cases: { type: string; userId: string; guildId: string; moderatorId: string; reason: string | null; durationS: number | null; id: number }[] = [];
   let nextCaseId = 1;
   let nextWarningId = 1;
   const warnings: { guild_id: string; user_id: string; case_id: number; reason: string | null; active: number }[] = [];
 
+  function makeDefault(guildId: string): Record<string, any> {
+    return {
+      guild_id: guildId,
+      guildId,
+      modlog_channel_id: null,
+      automod_enabled: 1,
+      anti_spam_enabled: 1,
+      anti_spam_max: 5,
+      anti_spam_window_s: 10,
+      anti_spam_action: 'timeout',
+      anti_spam_duration_s: 600,
+      anti_links_enabled: 1,
+      anti_links_action: 'timeout',
+      anti_mentions_enabled: 1,
+      anti_mentions_max: 5,
+      anti_mentions_action: 'timeout',
+      anti_raid_enabled: 1,
+      anti_raid_joins_per_min: 10,
+      anti_raid_action: 'timeout',
+    };
+  }
+
+  const mockSettings = new Map<string, Record<string, any>>();
+
   const preparedStatements = new Map<string, { sql: string }>();
+  let orIgnoreCallCount = 0;
 
   db.prepare = function (sql: string) {
     const stmt = { sql };
     preparedStatements.set(sql, stmt);
+
+    function getGuildSettings(guildId: string): Record<string, any> {
+      if (!mockSettings.has(guildId)) {
+        mockSettings.set(guildId, makeDefault(guildId));
+      }
+      return mockSettings.get(guildId)!;
+    }
 
     return {
       run: (...args: any[]) => {
@@ -198,9 +238,42 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
         if (sql.includes('UPDATE warnings SET active = 0')) {
           return { changes: warnings.filter(w => w.active === 1).length } as any;
         }
+        if (sql.includes('UPDATE guild_settings SET')) {
+          // Parse column names from SET clause
+          const setMatch = sql.match(/SET\s+(.+?)\s+WHERE/i);
+          const columns: string[] = [];
+          if (setMatch) {
+            const setPart = setMatch[1];
+            columns.push(...setPart.split(',').map(s => s.trim().split('=')[0].trim()));
+          }
+          // Extract guild_id from WHERE clause
+          const whereMatch = sql.match(/WHERE\s+guild_id\s*=\s*\?/);
+          const guildId = whereMatch ? args[args.length - 1] : null;
+
+          for (let i = 0; i < columns.length; i++) {
+            const col = columns[i];
+            const val = args[i];
+            if (guildId) {
+              const gs = getGuildSettings(guildId);
+              gs[col] = val;
+            }
+          }
+          return { changes: columns.length } as any;
+        }
         return { lastInsertRowid: 0, changes: 0 } as any;
       },
       get: function (this: any, ...args: any[]) {
+        if (sql.includes('INSERT OR IGNORE INTO guild_settings') && sql.includes('RETURNING')) {
+          orIgnoreCallCount++;
+          const guildId = args[0];
+          const gs = getGuildSettings(guildId);
+          return { ...gs };
+        }
+        if (sql.includes('SELECT * FROM guild_settings WHERE guild_id')) {
+          const guildId = args[0];
+          const gs = getGuildSettings(guildId);
+          return { ...gs };
+        }
         if (sql.includes('SELECT * FROM cases WHERE guild_id = ? AND id = ?')) {
           const [guildId, id] = args;
           const match = cases.find(c => c.guildId === guildId && c.id === id);
@@ -229,6 +302,10 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
         if (sql.includes('SELECT * FROM warnings WHERE guild_id = ? AND user_id = ? AND active = 1 ORDER BY id')) {
           return warnings.filter(w => w.active === 1);
         }
+        if (sql.includes('SELECT * FROM cases WHERE guild_id = ? AND type IN')) {
+          const [guildId] = args;
+          return cases.filter(c => c.guildId === guildId);
+        }
         if (sql.includes('SELECT * FROM cases WHERE guild_id = ? ORDER BY id DESC LIMIT ?')) {
           const [, guildId, limit] = args;
           return cases.filter(c => c.guildId === guildId).slice(0, limit as number);
@@ -238,7 +315,7 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
     } as never;
   } as never;
   db.transaction = ((fn: any) => fn) as never;
-  return { cases, db };
+  return { cases, settings: mockSettings, db };
 }
 
 // ── SlashCommandInteraction helper ─────────────────────────────
