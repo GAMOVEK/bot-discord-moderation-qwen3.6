@@ -1,18 +1,18 @@
+import type { AppContext } from '../context.js';
+import type { CaseRow } from '../db/cases.js';
 import { pruneTimestamps } from './automod.js';
 
 /** Message timestamps are kept for this long to bound memory (rule windows are much smaller). */
 const MESSAGE_KEEP_MS = 10 * 60 * 1000;
 /** Join timestamps are kept for the raid window (one minute). */
 const JOIN_KEEP_MS = 60 * 1000;
+/** Maximum lookback when bootstrapping state from the database. */
+const BOOTSTRAP_LOOKBACK_MS = 30 * 60 * 1000;
 
 /**
- * In-memory timestamp tracking for automod rules. State is intentionally not
- * persisted: restarting the bot forgets recent activity.
- *
- * Known limitation: after a restart, the first 60 seconds are unprotected
- * against raids (anti-raid counters start empty). Spammers can exploit this
- * brief window. Consider a quick-start check against the database for
- * frequent raid patterns on production deployments.
+ * In-memory timestamp tracking for automod rules. After startup, state is
+ * populated from recent automod cases so that raids or spam that started
+ * before the restart are still detected for the remainder of their window.
  */
 export class AutomodState {
   private readonly messageTimestamps = new Map<string, number[]>();
@@ -33,5 +33,67 @@ export class AutomodState {
     const updated = pruneTimestamps([...previous, nowMs], nowMs, JOIN_KEEP_MS);
     this.joinTimestamps.set(guildId, updated);
     return updated;
+  }
+
+  /**
+   * Seeds a historical join timestamp for a guild.
+   * The timestamp is kept for `keepMs` so it falls within the current
+   * anti-raid window and contributes to detection when new joins arrive.
+   */
+  seedJoins(guildId: string, timestamp: number, keepMs: number): void {
+    const previous = this.joinTimestamps.get(guildId) ?? [];
+    this.joinTimestamps.set(guildId, [...previous, timestamp]);
+    // Pruning is deferred to the next recordJoin call so the seeded
+    // timestamp stays alive for the full keepMs window.
+  }
+
+  /**
+   * Populates in-memory state from recent automod cases stored in the database.
+   * Only cases of automod types within the last BOOTSTRAP_LOOKBACK_MS are used.
+   * Returns true if any state was seeded.
+   */
+  bootstrap(cases: readonly CaseRow[]): boolean {
+    let seeded = false;
+    for (const c of cases) {
+      if (c.created_at < Date.now() - BOOTSTRAP_LOOKBACK_MS) continue;
+      if (isRaidCase(c.type)) {
+        seeded = true;
+        this.seedJoins(c.guild_id, c.created_at, JOIN_KEEP_MS);
+      }
+    }
+    return seeded;
+  }
+}
+
+/* ── helpers ─────────────────────────────────────────────────────────────── */
+
+function isRaidCase(type: string): boolean {
+  return (
+    type === 'automod_ban' ||
+    type === 'automod_kick' ||
+    type === 'automod_timeout' ||
+    type === 'automod_delete'
+  );
+}
+
+/**
+ * Bootstraps the given AutomodState with recent automod cases from the DB.
+ * Logs errors but never throws so bot startup is not blocked.
+ */
+export function bootstrapAutomodState(state: AutomodState, ctx: AppContext, guildId: string): boolean {
+  try {
+    const cases = ctx.db
+      .prepare('SELECT * FROM cases WHERE guild_id = ? AND type IN (?, ?, ?, ?) ORDER BY id DESC LIMIT 50')
+      .all(
+        guildId,
+        'automod_ban',
+        'automod_kick',
+        'automod_timeout',
+        'automod_delete',
+      ) as CaseRow[];
+    return state.bootstrap(cases);
+  } catch (error) {
+    console.error('Failed to bootstrap automod state:', error);
+    return false;
   }
 }

@@ -10,7 +10,7 @@ import {
   shouldTriggerRaid,
   shouldTriggerSpam,
 } from '../lib/automod.js';
-import { AutomodState } from '../lib/automodState.js';
+import { AutomodState, bootstrapAutomodState } from '../lib/automodState.js';
 import { applyAutomodAction } from '../lib/enforce.js';
 import { applyMuteOverwriteToChannel } from '../lib/mute.js';
 import { postJoinLog, postLeaveLog } from '../lib/modlog.js';
@@ -30,6 +30,11 @@ export function registerEvents(client: Client, ctx: AppContext): void {
       console.log(`Logged in as ${readyClient.user.tag}; registered ${commands.length} slash commands.`);
     } catch (error) {
       console.error('Failed to register slash commands:', error);
+    }
+
+    // Seed automod state from recent DB cases (anti-raid restart resilience).
+    for (const guild of readyClient.guilds.cache.values()) {
+      bootstrapAutomodState(state, ctx, guild.id);
     }
   });
 

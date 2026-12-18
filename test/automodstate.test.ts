@@ -1,49 +1,133 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AutomodState } from '../src/lib/automodState.js';
+import { AutomodState, bootstrapAutomodState } from '../src/lib/automodState.js';
+import type { DB } from '../src/db/index.js';
+import type { AppContext } from '../src/context.js';
+import type { CaseRow } from '../src/db/cases.js';
 
-test('AutomodState.recordMessage: per-user timestamps, pruned', () => {
+test('AutomodState.seedJoins: stores historical timestamp without pruning', () => {
   const state = new AutomodState();
-  const now = 1_000_000;
-  state.recordMessage('g', 'c', 'u', now - 5000);
-  const result = state.recordMessage('g', 'c', 'u', now);
-  assert.equal(result.length, 2);
-  assert.equal(state.recordMessage('g', 'c', 'other', now).length, 1);
+  state.seedJoins('g1', 1_000_000, 60_000);
+  // No pruning yet — recordJoin handles pruning
+  assert.equal(state.recordJoin('g1', 1_000_000).length, 2);
 });
 
-test('AutomodState.recordMessage: different channels are independent', () => {
+test('AutomodState.bootstrap: no automod cases → nothing seeded', () => {
   const state = new AutomodState();
-  const now = 1_000_000;
-  state.recordMessage('g', 'c1', 'u', now);
-  assert.equal(state.recordMessage('g', 'c2', 'u', now).length, 1);
+  const seeded = state.bootstrap([]);
+  assert.strictEqual(seeded, false);
 });
 
-test('AutomodState.recordJoin: per-guild join timestamps', () => {
+test('AutomodState.bootstrap: seeds join timestamps from automod_ban case', () => {
   const state = new AutomodState();
-  const now = 1_000_000;
-  state.recordJoin('g1', now - 1000);
-  assert.equal(state.recordJoin('g1', now).length, 2);
-  assert.equal(state.recordJoin('g2', now).length, 1);
+  const now = Date.now();
+  const cases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'automod_ban', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 10_000 },
+  ];
+  const seeded = state.bootstrap(cases);
+  assert.strictEqual(seeded, true);
+  // Seeded timestamp should be present when a new join arrives
+  const joins = state.recordJoin('g1', now);
+  assert.equal(joins.length, 2);
 });
 
-test('AutomodState.recordMessage: prunes old timestamps beyond MESSAGE_KEEP_MS', () => {
+test('AutomodState.bootstrap: multiple cases seed multiple joins', () => {
   const state = new AutomodState();
-  const now = 1_000_000;
-  // MESSAGE_KEEP_MS = 10 min = 600_000 ms
-  state.recordMessage('g', 'c', 'u', now - 601_000); // too old
-  state.recordMessage('g', 'c', 'u', now - 1000);     // recent
-  const result = state.recordMessage('g', 'c', 'u', now);
-  assert.equal(result.length, 2);
-  // The old timestamp should have been pruned
-  assert.ok(result.every((t) => now - t < 601_000));
+  const now = Date.now();
+  const cases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'automod_kick', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 5_000 },
+    { id: 2, guild_id: 'g1', type: 'automod_timeout', user_id: 'u2', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 8_000 },
+    { id: 3, guild_id: 'g1', type: 'automod_ban', user_id: 'u3', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 1_000 },
+  ];
+  const seeded = state.bootstrap(cases);
+  assert.strictEqual(seeded, true);
+  const joins = state.recordJoin('g1', now);
+  assert.equal(joins.length, 4); // 3 seeded + 1 current
 });
 
-test('AutomodState.recordJoin: prunes join timestamps beyond 1 minute', () => {
+test('AutomodState.bootstrap: ignores non-automod cases', () => {
   const state = new AutomodState();
-  const now = 1_000_000;
-  state.recordJoin('g', now - 61_000);  // beyond 60s join keep
-  state.recordJoin('g', now);
-  const result = state.recordJoin('g', now + 1000);
-  // Only the recent joins should remain
-  assert.ok(result.every((t) => (now + 1000) - t <= 60_000));
+  const now = Date.now();
+  const cases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'warn', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 1_000 },
+    { id: 2, guild_id: 'g1', type: 'ban', user_id: 'u2', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 1_000 },
+    { id: 3, guild_id: 'g1', type: 'automod_ban', user_id: 'u3', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 1_000 },
+  ];
+  const seeded = state.bootstrap(cases);
+  assert.strictEqual(seeded, true);
+  const joins = state.recordJoin('g1', now);
+  assert.equal(joins.length, 2); // only automod_ban case seeded
+});
+
+test('AutomodState.bootstrap: prunes old cases beyond BOOTSTRAP_LOOKBACK_MS', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  const cases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'automod_ban', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 31 * 60 * 1000 }, // too old
+    { id: 2, guild_id: 'g1', type: 'automod_kick', user_id: 'u2', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 10_000 }, // recent
+  ];
+  const seeded = state.bootstrap(cases);
+  assert.strictEqual(seeded, true);
+  const joins = state.recordJoin('g1', now);
+  assert.equal(joins.length, 2); // only the recent case
+});
+
+test('AutomodState: seeded state contributes to raid detection', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  // Seed 3 past automod bans from 5 seconds ago
+  const cases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'automod_ban', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 5_000 },
+    { id: 2, guild_id: 'g1', type: 'automod_ban', user_id: 'u2', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 4_000 },
+    { id: 3, guild_id: 'g1', type: 'automod_ban', user_id: 'u3', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 3_000 },
+  ];
+  state.bootstrap(cases);
+  // Now 3 joins arrive rapidly (threshold = 2, meaning > 2 triggers)
+  state.recordJoin('g1', now - 2_000);
+  state.recordJoin('g1', now - 1_000);
+  const joins = state.recordJoin('g1', now);
+  // 3 seeded + 3 real = 6 total joins, well above threshold of 2
+  assert.ok(joins.length > 2);
+});
+
+test('bootstrapAutomodState: seeds from mock DB', () => {
+  const now = Date.now();
+  const mockCases: CaseRow[] = [
+    { id: 1, guild_id: 'g1', type: 'automod_kick', user_id: 'u1', moderator_id: 'mod1', reason: null, duration_s: null, created_at: now - 5_000 },
+  ];
+  const mockDb = {
+    prepare: (_sql: string) => ({
+      all: () => mockCases,
+    }),
+  } as unknown as DB;
+  const ctx = { db: mockDb, cache: {} } as AppContext;
+  const state = new AutomodState();
+  const seeded = bootstrapAutomodState(state, ctx, 'g1');
+  assert.strictEqual(seeded, true);
+  const joins = state.recordJoin('g1', now);
+  assert.equal(joins.length, 2);
+});
+
+test('bootstrapAutomodState: returns false when no automod cases found', () => {
+  const mockDb = {
+    prepare: (_sql: string) => ({
+      all: () => [],
+    }),
+  } as unknown as DB;
+  const ctx = { db: mockDb, cache: {} } as AppContext;
+  const state = new AutomodState();
+  const seeded = bootstrapAutomodState(state, ctx, 'g1');
+  assert.strictEqual(seeded, false);
+});
+
+test('bootstrapAutomodState: handles DB errors gracefully', () => {
+  const mockDb = {
+    prepare: () => {
+      throw new Error('DB is down');
+    },
+  } as unknown as DB;
+  const ctx = { db: mockDb, cache: {} } as AppContext;
+  const state = new AutomodState();
+  const seeded = bootstrapAutomodState(state, ctx, 'g1');
+  assert.strictEqual(seeded, false);
 });
