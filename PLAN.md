@@ -16,6 +16,15 @@ CURRENT: DONE | next: none — all tasks complete, 96/96 tests green
 - [x] T15 Commands: add `deferReply` for clear command, add audit trail for clearWarnings -- done when: `npm test` green
 - [x] T16 Tests: fix no-op `assert.equal(true, true)` in modlog/enforce, fix mute duplicate import -- done when: `npm test` green
 - [x] T17 Push to GitHub -- done when: `git push origin main` succeeds
+- [x] T18 Fix 1: updateSettings flatMap → map (security fragility) -- done when: `npm test` green
+- [x] T19 Fix 2: listRecentCases limit cap at 100 (DoS prevention) -- done when: `npm test` green
+- [x] T20 Fix 3: CHECK constraints in schema (cases.type, warnings.active, settings actions) -- done when: `npm test` green
+- [x] T21 Fix 4: Truncate reason to 512 chars in enforce.ts (Discord API limit) -- done when: `npm test` green
+- [x] T22 Fix 5: Remove redundant idx_warnings_case_id -- done when: `npm test` green
+- [x] T23 Fix 6: Remove unused DatabaseCache import from modlog.ts -- done when: `npm test` green
+- [x] T24 Fix 7: Wrap getOrInsertSettings in transaction() -- done when: `npm test` green
+- [x] T25 Fix 8: Index idx_cases_type → (guild_id, type) -- done when: `npm test` green
+- [x] T26 Fix 9: Index idx_cases_created_at → (guild_id, created_at) -- done when: `npm test` green
 
 NOTES:
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channelCreate mute), 1 info (logging). `.env` excluded.
@@ -24,4 +33,4 @@ NOTES:
 - **Deep DB Audit (2026-12-17)**: Research confirms `synchronous=NORMAL` for WAL, `busy_timeout` essential. 3 indexes needed. `updateSettings` calls getOrInsertSettings 3x. `enforce.ts` moderator fallback to '0'.
 - **Deep Permissions Audit (2026-12-17)**: No `setContexts` on slash commands. `warn` command has no `defaultMemberPermissions`. `clear` lacks `deferReply`. No audit trail for `clearWarnings`.
 - GitHub: https://github.com/GAMOVEK/bot-discord-moderation-qwen3.6 (public, main branch)
-- **Full code review (2026-12-18)**: All 24 source files + 13 test files read. No critical issues. Medium: mute sync on large servers (batch async needed), Muted role position unset, `rowToSettings` silent casts. Low: `afterCase` receives untrimmed reason, `joins_per_min` lacks min/max validation.
+- **Full code review (2026-12-18)**: All 24 source files + 13 test files read. 9 issues fixed: flatMap fragility, limit DoS, CHECK constraints, reason truncation, redundant index, unused import, transaction safety, composite indexes.

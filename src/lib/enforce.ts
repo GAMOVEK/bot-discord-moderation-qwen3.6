@@ -5,6 +5,9 @@ import type { AutoModAction } from '../db/settings.js';
 import { postCaseLog } from './modlog.js';
 import { checkBotPermissions } from './permissions.js';
 
+/** Maximum length for a moderation reason before truncation (Discord API limit). */
+const MAX_REASON_LENGTH = 512;
+
 const REQUIRED_PERMISSIONS: Record<AutoModAction, readonly PermissionsString[]> = {
   delete: ['ManageMessages'],
   timeout: ['ModerateMembers'],
@@ -36,6 +39,8 @@ export async function applyAutomodAction(
 ): Promise<number | null> {
   if (member.permissions.has(PermissionFlagsBits.ManageGuild)) return null;
 
+  const trimmedReason = reason.length > MAX_REASON_LENGTH ? reason.slice(0, MAX_REASON_LENGTH) : reason;
+
   const botCheck = checkBotPermissions(guild, REQUIRED_PERMISSIONS[action]);
   if (!botCheck.ok) {
     console.warn(`automod "${action}" skipped in guild ${guild.id}: ${botCheck.reason}`);
@@ -51,15 +56,15 @@ export async function applyAutomodAction(
       }
       case 'timeout': {
         const seconds = options.durationS ?? DEFAULT_TIMEOUT_SECONDS;
-        await member.timeout(seconds * 1000, reason);
+        await member.timeout(seconds * 1000, trimmedReason);
         break;
       }
       case 'kick': {
-        await member.kick(reason);
+        await member.kick(trimmedReason);
         break;
       }
       case 'ban': {
-        await member.ban({ reason });
+        await member.ban({ reason: trimmedReason });
         break;
       }
     }
@@ -79,7 +84,7 @@ export async function applyAutomodAction(
     type: `automod_${action}`,
     userId: member.id,
     moderatorId: me.user.id,
-    reason,
+    reason: trimmedReason,
     durationS: timeoutSeconds,
   });
   await postCaseLog(ctx, guild, caseId);

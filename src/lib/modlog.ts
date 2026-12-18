@@ -1,6 +1,6 @@
 import { EmbedBuilder, type Guild, type GuildMember, type PartialGuildMember, type SendableChannels } from 'discord.js';
 import type { AppContext } from '../context.js';
-import type { DatabaseCache, DB } from '../db/index.js';
+import type { DB } from '../db/index.js';
 import { getCase } from '../db/cases.js';
 import { getSettings } from '../db/settings.js';
 import { formatDuration } from './duration.js';

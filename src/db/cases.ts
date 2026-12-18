@@ -68,10 +68,14 @@ export function getCase(ctx: AppContext, guildId: string, id: number): CaseRow |
     .get(guildId, id) as CaseRow | undefined;
 }
 
+/** Maximum number of cases returned by listRecentCases to prevent DoS. */
+const MAX_CASES_LIMIT = 100;
+
 export function listRecentCases(ctx: AppContext, guildId: string, limit: number): CaseRow[] {
+  const bounded = Math.min(limit, MAX_CASES_LIMIT);
   return ctx.db
     .prepare('SELECT * FROM cases WHERE guild_id = ? ORDER BY id DESC LIMIT ?')
-    .all(guildId, limit) as CaseRow[];
+    .all(guildId, bounded) as CaseRow[];
 }
 
 export function addWarning(ctx: AppContext, guildId: string, userId: string, caseId: number, reason: string | null): number {

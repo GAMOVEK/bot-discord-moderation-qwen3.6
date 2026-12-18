@@ -12,16 +12,16 @@ CREATE TABLE IF NOT EXISTS guild_settings (
   anti_spam_enabled INTEGER NOT NULL DEFAULT 0,
   anti_spam_max INTEGER NOT NULL DEFAULT 5,
   anti_spam_window_s INTEGER NOT NULL DEFAULT 10,
-  anti_spam_action TEXT NOT NULL DEFAULT 'timeout',
+  anti_spam_action TEXT NOT NULL DEFAULT 'timeout' CHECK (anti_spam_action IN ('delete', 'timeout', 'kick', 'ban')),
   anti_spam_duration_s INTEGER NOT NULL DEFAULT 600,
   anti_links_enabled INTEGER NOT NULL DEFAULT 0,
-  anti_links_action TEXT NOT NULL DEFAULT 'delete',
+  anti_links_action TEXT NOT NULL DEFAULT 'delete' CHECK (anti_links_action IN ('delete', 'timeout', 'kick', 'ban')),
   anti_mentions_enabled INTEGER NOT NULL DEFAULT 0,
   anti_mentions_max INTEGER NOT NULL DEFAULT 10,
-  anti_mentions_action TEXT NOT NULL DEFAULT 'delete',
+  anti_mentions_action TEXT NOT NULL DEFAULT 'delete' CHECK (anti_mentions_action IN ('delete', 'timeout', 'kick', 'ban')),
   anti_raid_enabled INTEGER NOT NULL DEFAULT 0,
   anti_raid_joins_per_min INTEGER NOT NULL DEFAULT 10,
-  anti_raid_action TEXT NOT NULL DEFAULT 'kick'
+  anti_raid_action TEXT NOT NULL DEFAULT 'kick' CHECK (anti_raid_action IN ('delete', 'timeout', 'kick', 'ban'))
 );
 
 CREATE TABLE IF NOT EXISTS cases (
@@ -48,11 +48,10 @@ CREATE TABLE IF NOT EXISTS warnings (
 );
 CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, active);
 -- Index for FK lookups: warnings → cases.
-CREATE INDEX IF NOT EXISTS idx_warnings_case_id ON warnings (case_id);
--- Index for filtering cases by type (e.g. "all bans for a user").
-CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (type);
--- Index for time-range queries on cases.
-CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (created_at);
+-- Index for filtering cases by type within a guild.
+CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (guild_id, type);
+-- Index for time-range queries on cases within a guild.
+CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
 `;
 
 /** Typed prepared-statement cache keyed by SQL string. */

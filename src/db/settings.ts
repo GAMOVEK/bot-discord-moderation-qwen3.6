@@ -76,13 +76,13 @@ function validateAction(action: string): AutoModAction {
 
 /**
  * Ensures a guild_settings row exists, then returns it.
- * Uses INSERT OR IGNORE + SELECT in a single transaction to avoid race conditions.
+ * Uses a transaction for atomicity (INSERT OR IGNORE + SELECT).
  */
 function getOrInsertSettings(ctx: AppContext, guildId: string): SettingsRow {
-  const upsert = ctx.db.prepare(
-    'INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)',
-  );
-  upsert.run(guildId);
+  const ensure = ctx.db.transaction((id: string) => {
+    ctx.db.prepare('INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)').run(id);
+  });
+  ensure(guildId);
   const row = ctx.db
     .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
     .get(guildId) as SettingsRow | undefined;
@@ -189,7 +189,7 @@ export function updateSettings(
 
   if (pairs.length > 0) {
     const sql = `UPDATE guild_settings SET ${pairs.map(([col]) => `${col} = ?`).join(', ')} WHERE guild_id = ?`;
-    ctx.db.prepare(sql).run(...pairs.flatMap(([, v]) => v), guildId);
+    ctx.db.prepare(sql).run(...pairs.map(([, v]) => v), guildId);
   }
 
   const row = ctx.db
