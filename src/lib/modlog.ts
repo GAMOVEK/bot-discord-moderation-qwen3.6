@@ -4,6 +4,7 @@ import type { DB } from '../db/index.js';
 import { getCase } from '../db/cases.js';
 import { getSettings } from '../db/settings.js';
 import { formatDuration } from './duration.js';
+import { retryWithBackoff } from './backoff.js';
 
 /** Escapes Discord user/role/channel mention syntax to prevent injection in embed fields. */
 function escapeMentions(text: string): string {
@@ -19,7 +20,7 @@ async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<Send
   return channel;
 }
 
-/** Posts a case embed to the mod log. Never throws: logging failures must not break moderation. */
+/** Posts a case embed to the mod log. Never throws: logging failures must not break moderation. Retries Discord API errors with backoff. */
 export async function postCaseLog(ctx: AppContext, guild: Guild, caseId: number): Promise<void> {
   try {
     const row = getCase(ctx, guild.id, caseId);
@@ -37,7 +38,7 @@ export async function postCaseLog(ctx: AppContext, guild: Guild, caseId: number)
     if (row.duration_s !== null) {
       embed.addFields({ name: 'Duration', value: formatDuration(row.duration_s), inline: true });
     }
-    await channel.send({ embeds: [embed] });
+    await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
   } catch (error) {
     console.error(`modlog case #${caseId} failed in guild ${guild.id}:`, error);
   }
@@ -57,7 +58,7 @@ export async function postJoinLog(ctx: AppContext, guild: Guild, member: GuildMe
         value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`,
         inline: true,
       });
-    await channel.send({ embeds: [embed] });
+    await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
   } catch (error) {
     console.error(`modlog join log failed in guild ${guild.id}:`, error);
   }
@@ -76,7 +77,7 @@ export async function postLeaveLog(
       .setColor(0xed4245)
       .setTitle('Member left')
       .setDescription(`<@${member.id}>`);
-    await channel.send({ embeds: [embed] });
+    await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
   } catch (error) {
     console.error(`modlog leave log failed in guild ${guild.id}:`, error);
   }

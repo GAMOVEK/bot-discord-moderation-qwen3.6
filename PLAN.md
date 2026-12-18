@@ -1,4 +1,4 @@
-CURRENT: T35 Priority 2 reliability: sanction + modlog consistency (atomic case + log) | next: error handling
+CURRENT: T36 Priority 3 tests: permission/bypass integration tests (all commands) | next: write tests
 last green: npm test (131/131)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
@@ -34,7 +34,7 @@ last green: npm test (131/131)
 - [x] T32 Priority 2 reliability: automodState anti-raid restart resilience + tests -- done when: bounded stale state, tests pass
 - [x] T33 Priority 2 reliability: prevent duplicate automod actions on same message/event — done when: dedup logic, tests pass
 - [x] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions — done when: retry with delay, tests pass
-- [ ] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
+- [x] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
 - [ ] T36 Priority 3 tests: permission/bypass integration tests (all commands) -- done when: 20+ new tests, all green
 - [ ] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: coverage, all green
 - [ ] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
@@ -57,3 +57,4 @@ NOTES:
 - **T32 (pushed)**: `AutomodState.bootstrap` seeds join timestamps from recent automod cases on startup, reducing the restart vulnerability window to the DB query time. `bootstrapAutomodState(ctx, guildId)` called per-guild in `ClientReady`. 10 tests in `automodstate.test.ts`.
 - **T33 (2026-12-18)**: `AutomodState` now tracks actioned message IDs with a 5-second dedup window. `isDuplicateMessage()` checks and prunes stale entries; `recordAction()` marks a message as actioned. Checked in `register.ts` before every automod action. 5 new tests.
 - **T34 (2026-12-18)**: `retryWithBackoff()` wraps Discord API calls in `enforce.ts` with exponential backoff and jitter for 429 rate-limit errors. `isRateLimitError()` detects 429 by `code`, `status`, or `statusCode` with message validation. Constants: `MAX_RETRIES=3`, `RETRY_BASE_DELAY_MS=1500`. Applied to delete/timeout/kick/ban API calls. 8 new tests in `backoff.test.ts`.
+- **T35 (2026-12-18)**: All Discord API calls in `modlog.ts` (`postCaseLog`, `postJoinLog`, `postLeaveLog`) wrapped with `retryWithBackoff()` to ensure modlog consistency with sanction actions. If the modlog send fails temporarily, it retries instead of silently dropping the log entry.
