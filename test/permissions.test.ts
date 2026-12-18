@@ -215,3 +215,40 @@ test('checkHierarchy: guild owner still subject to bot role check', () => {
   assert.equal(result.ok, false);
   assert.ok(result.reason.includes('Move my role'));
 });
+
+test('checkHierarchy: denies when bot member object is unavailable', () => {
+  const target = makeMockMember(5);
+  const moderator = makeMockMember(10);
+  const guild = {
+    ownerId: 'owner',
+    members: { me: null } as never,
+  } as never as Guild;
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('unavailable'));
+});
+
+test('checkHierarchy: denies even when moderator has higher role but me is null', () => {
+  const target = makeMockMember(1);
+  const moderator = makeMockMember(10);
+  const guild = {
+    ownerId: 'owner',
+    members: { me: null } as never,
+  } as never as Guild;
+  const result = checkHierarchy(guild, target, moderator);
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('unavailable'));
+});
+
+test('checkHierarchy: guild owner with null me still denied (no bot role check)', () => {
+  const target = makeMockMember(50);
+  const moderator = makeMockMember(1);
+  const guild = {
+    ownerId: 'u-1',
+    members: { me: null } as never,
+  } as never as Guild;
+  const result = checkHierarchy(guild, target, moderator);
+  // Even the guild owner is denied when me is unavailable — safety first
+  assert.equal(result.ok, false);
+  assert.ok(result.reason.includes('unavailable'));
+});

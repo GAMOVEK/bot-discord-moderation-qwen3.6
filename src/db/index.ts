@@ -87,7 +87,7 @@ function runMigrations(db: DB): number {
 
   if (version >= SCHEMA_VERSION) return 0;
 
-  // Migration 0 → 2: create automod_events + add channel_id to cases
+  // Migration 0 → 1: create automod_events table.
   if (version < 1) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS automod_events (
@@ -100,6 +100,10 @@ function runMigrations(db: DB): number {
       CREATE INDEX IF NOT EXISTS idx_automod_events_guild ON automod_events (guild_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_automod_events_guild_user ON automod_events (guild_id, user_id, created_at DESC);
     `);
+  }
+
+  // Migration 1 → 2: add channel_id column to cases table.
+  if (version < 2) {
     const hasChannelId = db
       .prepare('PRAGMA table_info(cases)')
       .all() as { name: string }[];
@@ -108,7 +112,8 @@ function runMigrations(db: DB): number {
     }
   }
 
-  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(SCHEMA_VERSION, Date.now());
+  // Record the final schema version (INSERT OR IGNORE handles idempotency).
+  db.prepare('INSERT OR IGNORE INTO migrations (version, applied_at) VALUES (?, ?)').run(SCHEMA_VERSION, Date.now());
   return SCHEMA_VERSION;
 }
 

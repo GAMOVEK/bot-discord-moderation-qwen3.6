@@ -276,3 +276,141 @@ test('openDatabase sets WAL journal mode', () => {
   assert.ok(['wal', 'delete', 'memory'].includes(mode));
   db.close();
 });
+
+// ── Incremental migration tests (T49) ──────────────────────────────
+
+test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
+  const db = new Database(':memory:');
+  // Create only the base tables (simulating v0 schema: no automod_events, no channel_id)
+  db.exec(`
+    CREATE TABLE guild_settings (guild_id TEXT PRIMARY KEY);
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('ban','kick','timeout','untimeout','mute','unmute','warn','clear','automod_timeout','automod_kick','automod_ban','automod_delete')),
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE warnings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      case_id INTEGER NOT NULL UNIQUE REFERENCES cases (id),
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+    );
+  `);
+  // No migrations table yet — simulates v0
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 2);
+
+  // Verify automod_events table was created
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    .all() as { name: string }[];
+  const names = tables.map(t => t.name);
+  assert.ok(names.includes('automod_events'));
+
+  // Verify channel_id column was added
+  const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
+  assert.ok(cols.some(c => c.name === 'channel_id'));
+
+  // Verify migration history records the final schema version
+  const migrations = db
+    .prepare('SELECT version FROM migrations ORDER BY version ASC')
+    .all() as { version: number }[];
+  assert.ok(migrations.length >= 1);
+  assert.ok(migrations.some(m => m.version === 2));
+
+  db.close();
+});
+
+test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', () => {
+  const db = new Database(':memory:');
+  // Simulate v1: automod_events exists, but cases has no channel_id
+  db.exec(`
+    CREATE TABLE guild_settings (guild_id TEXT PRIMARY KEY);
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE automod_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 2);
+
+  // Verify channel_id added
+  const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
+  assert.ok(cols.some(c => c.name === 'channel_id'));
+
+  db.close();
+});
+
+test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE guild_settings (guild_id TEXT PRIMARY KEY);
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE warnings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      case_id INTEGER NOT NULL UNIQUE REFERENCES cases (id),
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+    );
+  `);
+
+  // Manually insert only version 1 to simulate stopping after step 1
+  db.exec(`
+    CREATE TABLE automod_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
+
+  // Now ensureSchema should only apply migration 1→2
+  const applied = ensureSchema(db);
+  assert.equal(applied, 2);
+
+  // Verify channel_id added by migration 2
+  const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
+  assert.ok(cols.some(c => c.name === 'channel_id'));
+
+  db.close();
+});

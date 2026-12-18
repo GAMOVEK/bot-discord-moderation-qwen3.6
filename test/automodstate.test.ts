@@ -173,3 +173,35 @@ test('AutomodState.isDuplicateMessage: not recorded returns false', () => {
   const state = new AutomodState();
   assert.equal(state.isDuplicateMessage('unknown', Date.now()), false);
 });
+
+// ── seedMessages bootstrap resilience (T48) ─────────────────────────
+
+test('AutomodState.seedMessages: extended keep window preserves events > 10 min', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  // Event 15 minutes old — would be pruned with 10-min keep, but not with 30-min seed keep
+  const oldEvent = {
+    guild_id: 'g1',
+    channel_id: 'ch1',
+    user_id: 'spammer',
+    created_at: now - 15 * 60 * 1000,
+  } as never;
+  state.seedMessages([oldEvent]);
+  // Should still be present after seed (30-min keep window)
+  const timestamps = state.recordMessage('g1', 'ch1', 'spammer', now);
+  assert.equal(timestamps.length, 2); // seeded event + current
+});
+
+test('AutomodState.seedMessages: events older than 30 min are pruned', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  const oldEvent = {
+    guild_id: 'g1',
+    channel_id: 'ch1',
+    user_id: 'spammer',
+    created_at: now - 31 * 60 * 1000,
+  } as never;
+  state.seedMessages([oldEvent]);
+  const timestamps = state.recordMessage('g1', 'ch1', 'spammer', now);
+  assert.equal(timestamps.length, 1); // only current message, old was pruned
+});

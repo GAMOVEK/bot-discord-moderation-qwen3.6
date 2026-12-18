@@ -3,8 +3,11 @@ import type { CaseRow } from '../db/cases.js';
 import type { AutomodEventRow } from '../db/automodEvents.js';
 import { pruneTimestamps } from './automod.js';
 
-/** Message timestamps are kept for this long to bound memory (rule windows are much smaller). */
-const MESSAGE_KEEP_MS = 10 * 60 * 1000;
+/** Message timestamps are kept for this long to bound memory (rule windows are much smaller).
+ *  Extended to match SEED_MESSAGE_KEEP_MS so bootstrap events survive recordMessage pruning. */
+const MESSAGE_KEEP_MS = 30 * 60 * 1000;
+/** Seed message timestamps are kept for this long — same as MESSAGE_KEEP_MS to avoid double-pruning. */
+const SEED_MESSAGE_KEEP_MS = 30 * 60 * 1000;
 /** Join timestamps are kept for the raid window (one minute). */
 const JOIN_KEEP_MS = 60 * 1000;
 /** Maximum lookback when bootstrapping state from the database. */
@@ -79,7 +82,7 @@ export class AutomodState {
     for (const e of events) {
       const key = `${e.guild_id}:${e.channel_id}:${e.user_id}`;
       const previous = this.messageTimestamps.get(key) ?? [];
-      const pruned = pruneTimestamps([...previous, e.created_at], Date.now(), MESSAGE_KEEP_MS);
+      const pruned = pruneTimestamps([...previous, e.created_at], Date.now(), SEED_MESSAGE_KEEP_MS);
       this.messageTimestamps.set(key, pruned);
     }
   }

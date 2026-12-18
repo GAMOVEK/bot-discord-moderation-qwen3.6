@@ -158,11 +158,11 @@ test('AutomodState.recordMessage: different channels are independent', () => {
 test('AutomodState.recordMessage: prunes old timestamps beyond MESSAGE_KEEP_MS', () => {
   const state = new AutomodState();
   const now = 1_000_000;
-  state.recordMessage('g', 'c', 'u', now - 601_000); // too old
-  state.recordMessage('g', 'c', 'u', now - 1000);     // recent
+  state.recordMessage('g', 'c', 'u', now - 2_000_000); // beyond 30 min
+  state.recordMessage('g', 'c', 'u', now - 1000);       // recent
   const result = state.recordMessage('g', 'c', 'u', now);
   assert.equal(result.length, 2);
-  assert.ok(result.every((t) => now - t < 601_000));
+  assert.ok(result.every((t) => now - t < 2_000_000));
 });
 
 test('AutomodState.recordJoin: prunes join timestamps beyond 1 minute', () => {
