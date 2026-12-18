@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shouldTriggerSpam, shouldTriggerRaid, pruneTimestamps, containsLink, countMentions } from '../src/lib/automod.js';
-import { AutomodState } from '../src/lib/automodState.js';
+import { AutomodState, bootstrapAutomodState } from '../src/lib/automodState.js';
+import { openDatabase } from '../src/db/index.js';
+import { recordAutomodEvent } from '../src/db/automodEvents.js';
+import type { AppContext } from '../src/context.js';
 
 // ── Benchmark: automod rules (T52) ─────────────────────────────────
 
@@ -120,4 +123,37 @@ test('benchmark: AutomodState.isDuplicateMessage latency', () => {
 
   assert.ok(perCallMs < 0.01, `isDuplicateMessage should be < 0.01ms/call, got ${perCallMs.toFixed(4)}ms`);
   console.log(`isDuplicateMessage: ${perCallMs.toFixed(4)}ms/call (${iterations} calls in ${elapsed.toFixed(1)}ms)`);
+});
+
+// ── Benchmark: critical paths touched by the audit fixes (T40) ────────
+
+test('benchmark: openDatabase with vacuum mode (DB critical path)', () => {
+  const iterations = 100;
+  const start = performance.now();
+  for (let i = 0; i < iterations; i++) {
+    const { db } = openDatabase(':memory:');
+    db.close();
+  }
+  const elapsed = performance.now() - start;
+  const perCallMs = elapsed / iterations;
+  assert.ok(perCallMs < 25, `openDatabase should be < 25ms/call, got ${perCallMs.toFixed(2)}ms`);
+  console.log(`openDatabase (vacuum mode): ${perCallMs.toFixed(2)}ms/call (${iterations} opens in ${elapsed.toFixed(1)}ms)`);
+});
+
+test('benchmark: bootstrapAutomodState anti-spam seeding (automod restart path)', () => {
+  const { db } = openDatabase(':memory:');
+  const ctx = { db, cache: {} } as AppContext;
+  // Seed 50 automod events to bootstrap from, mirroring a busy channel pre-restart.
+  for (let i = 0; i < 50; i++) recordAutomodEvent(ctx, 'g1', 'ch1', `u${i}`);
+  const iterations = 500;
+  const start = performance.now();
+  for (let i = 0; i < iterations; i++) {
+    const state = new AutomodState();
+    bootstrapAutomodState(state, ctx, 'g1');
+  }
+  const elapsed = performance.now() - start;
+  const perCallMs = elapsed / iterations;
+  assert.ok(perCallMs < 5, `bootstrapAutomodState should be < 5ms/call, got ${perCallMs.toFixed(3)}ms`);
+  console.log(`bootstrapAutomodState (50 events): ${perCallMs.toFixed(3)}ms/call (${iterations} bootstraps in ${elapsed.toFixed(1)}ms)`);
+  db.close();
 });

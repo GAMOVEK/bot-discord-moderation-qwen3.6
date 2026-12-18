@@ -1,6 +1,7 @@
 import type { AppContext } from '../context.js';
 import type { CaseRow } from '../db/cases.js';
 import type { AutomodEventRow } from '../db/automodEvents.js';
+import { getRecentAutomodEvents } from '../db/automodEvents.js';
 import { pruneTimestamps } from './automod.js';
 
 /** Message timestamps are kept for this long to bound memory (rule windows are much smaller).
@@ -138,13 +139,12 @@ export function bootstrapAutomodState(state: AutomodState, ctx: AppContext, guil
 
     // Also bootstrap anti-spam from automod_events.
     try {
-      const { getRecentAutomodEvents } = require('../db/automodEvents.js');
       const events = getRecentAutomodEvents(ctx, guildId);
       if (events.length > 0) {
         state.seedMessages(events);
       }
     } catch {
-      // automodEvents module may not exist in older schemas; ignore.
+      // automod_events table may be missing in older schemas; ignore.
     }
 
     return raidSeeded;

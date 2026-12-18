@@ -355,6 +355,36 @@ test('Clear: success flow deletes messages and creates case', async () => {
   assert.ok(followUps.some(r => r.toLowerCase().includes('deleted')));
 });
 
+test('Clear: bulkDelete error (messages older than 14 days) is handled gracefully', async () => {
+  const db = {} as DB;
+  mockDbWithCases(db);
+  const ctx: AppContext = createMockAppContext(db);
+  const cmd = createClearCommand(ctx);
+  const channelMock = {
+    isTextBased: () => true,
+    messages: {
+      fetch: async () => new Map([['msg1', { id: 'msg1', author: { id: 'user1' } }]]),
+    },
+    // Discord rejects bulk delete when any message is older than 14 days.
+    bulkDelete: async () => {
+      throw new Error('Invalid bulk delete form: messages are older than 14 days');
+    },
+  };
+  const interaction = makeInteraction({ channel: channelMock as never });
+  (interaction.options as any).getInteger = () => 10;
+  (interaction.options as any).getUser = () => null;
+  await cmd.execute(interaction as never);
+  // The command must surface a user-friendly message mentioning the 14-day limit
+  // instead of crashing (deferred path → followUp, else reply).
+  const allMessages = [
+    ...interaction._replies.map((r) => r.content),
+  ];
+  assert.ok(
+    allMessages.some((c) => c.includes('14')),
+    `expected a message about the 14-day bulk-delete limit, got: ${JSON.stringify(allMessages)}`,
+  );
+});
+
 test('Clear: not in text channel is blocked', async () => {
   const db = {} as DB;
   mockDbWithCases(db);

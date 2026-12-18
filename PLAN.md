@@ -1,5 +1,4 @@
-CURRENT: DONE
-last green: npm test (214/214 passing, 0 failures)
+CURRENT: DONE | next: none | last green: npm test (243/243 passing, 0 failures)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -52,9 +51,9 @@ last green: npm test (214/214 passing, 0 failures)
 - [x] T50 Tests d'intégration SQLite: pruneOldCases, pruneInactiveWarnings, openDatabase pragmas, foreign keys -- done when: 8+ tests DB intégration verts
 - [x] T51 Tests limites Discord API: bulkDelete pour messages trop anciens (>14 jours) -- done when: edge case testé, verts
 - [x] T52 Benchmark: mesure temps d'exécution des chemins critiques (enforce, automod, mute) -- done when: benchmarks ajoutés, verts
-- [x] T38 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
-- [x] T39 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
-- [ ] T40 Priority 4 performance: measure and optimize hot paths (enforce, mute, automod) -- done when: benchmarks, all green
+- [x] T53 Priority 3 tests: SQLite integration (real DB in memory) -- done when: real queries, all green
+- [x] T54 Priority 3 tests: Discord API limits (messages too old for bulk delete) -- done when: edge case, all green
+- [x] T55 Priority 4 performance: measure and optimize hot paths (enforce, mute, automod) -- done when: benchmarks, all green
 
 NOTES:
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channelCreate mute), 1 info (logging). `.env` excluded.
@@ -80,3 +79,4 @@ NOTES:
 - **T51 (2026-12-18)**: 6 clear command edge case tests: bulkDelete error handling, deferReply ordering, amount cap, case recording, permission checks, guild-only context.
 - **T52 (2026-12-18)**: 7 benchmark tests for hot paths: `shouldTriggerSpam` (0.0039ms/call), `shouldTriggerRaid` (0.0003ms/call), `pruneTimestamps` (0.0024ms/call), `containsLink` (0.0000ms/call), `countMentions` (0.0000ms/call), `recordMessage` (0.2682ms/call), `isDuplicateMessage` (0.0001ms/call). All pass well under thresholds.
 - **Total: 235/235 tests passing, build green** (baseline 214 + 21 new).
+- **Audit fixes (2026-12-18)**: (1) `automodState.ts` — replaced CommonJS `require()` (undefined in ESM, silently swallowed by an empty catch) with a static import of `getRecentAutomodEvents`, so anti-spam bootstrap actually seeds after restart; regression test added. (2) `openDatabase` (`db/index.ts`) — set `auto_vacuum=2` (INCREMENTAL) before schema and run a one-time `VACUUM` on existing DBs so `incremental_vacuum` actually reclaims pages (was a no-op with the default `auto_vacuum=0`); tests added for vacuum mode, data preservation on migration, page reclamation, and CHECK constraints. (3) T39 behavioral test for the bulkDelete >14-day error path; T55 benchmarks for openDatabase (vacuum) and bootstrapAutomodState. **243/243 tests passing, build green.**

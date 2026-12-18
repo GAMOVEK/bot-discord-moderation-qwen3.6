@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   SCHEMA_VERSION,
   ensureSchema,
@@ -412,5 +415,112 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
   assert.ok(cols.some(c => c.name === 'channel_id'));
 
+  db.close();
+});
+
+// ── Vacuum, data preservation and CHECK constraints (T38) ───────────
+
+test('openDatabase enables incremental vacuum mode (auto_vacuum=2)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbtest-vac-'));
+  const file = join(dir, 'fresh.db');
+  const { db } = openDatabase(file);
+  assert.equal(db.pragma('auto_vacuum', { simple: true }), 2);
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('openDatabase preserves data and applies vacuum mode to an existing old DB', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbtest-old-'));
+  const file = join(dir, 'old.db');
+  // Simulate a deployed v1 database: cases without channel_id, with data.
+  const old = new Database(file);
+  old.exec(`
+    CREATE TABLE guild_settings (guild_id TEXT PRIMARY KEY);
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE automod_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  old.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
+  old.prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, reason, created_at) VALUES ('g1', 'ban', 'u1', 'mod1', 'spam', ?)").run(Date.now());
+  const insEv = old.prepare('INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES (?, ?, ?, ?)');
+  const txEv = old.transaction((n: number) => {
+    for (let i = 0; i < n; i++) insEv.run('g1', 'ch1', `u${i}`, Date.now());
+  });
+  txEv(300);
+  old.close();
+
+  // Reopen through openDatabase: vacuum mode must be applied, data preserved.
+  const { db } = openDatabase(file);
+  assert.equal(db.pragma('auto_vacuum', { simple: true }), 2);
+  const caseCount = db.prepare('SELECT COUNT(*) AS n FROM cases').get() as { n: number };
+  assert.equal(caseCount.n, 1);
+  const eventCount = db.prepare('SELECT COUNT(*) AS n FROM automod_events').get() as { n: number };
+  assert.equal(eventCount.n, 300);
+  // Migration 1→2 added channel_id without touching existing rows.
+  const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
+  assert.ok(cols.some((c) => c.name === 'channel_id'));
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('incremental_vacuum reclaims freed pages', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbtest-reclaim-'));
+  const file = join(dir, 'reclaim.db');
+  const { db } = openDatabase(file);
+  const ins = db.prepare('INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES (?, ?, ?, ?)');
+  const tx = db.transaction((n: number) => {
+    for (let i = 0; i < n; i++) ins.run('g1', 'ch1', `u${i}`, Date.now());
+  });
+  tx(2000);
+  const before = db.pragma('page_count', { simple: true }) as number;
+  db.exec('DELETE FROM automod_events WHERE id > 100');
+  db.pragma('incremental_vacuum = 100');
+  const after = db.pragma('page_count', { simple: true }) as number;
+  assert.ok(after < before, `expected page_count to shrink (${before} -> ${after})`);
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('CHECK constraints reject invalid values', () => {
+  const { db } = openDatabase(':memory:');
+  // Invalid case type.
+  assert.throws(
+    () =>
+      db
+        .prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, created_at) VALUES ('g1', 'spam', 'u1', 'mod1', ?)")
+        .run(Date.now()),
+    /CHECK/i,
+  );
+  // Invalid automod action.
+  assert.throws(
+    () => db.prepare("INSERT INTO guild_settings (guild_id, anti_spam_action) VALUES ('g1', 'yeet')").run(),
+    /CHECK/i,
+  );
+  // warnings.active outside (0, 1).
+  const caseId = db
+    .prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, created_at) VALUES ('g1', 'warn', 'u2', 'mod1', ?)")
+    .run(Date.now()).lastInsertRowid;
+  assert.throws(
+    () =>
+      db
+        .prepare('INSERT INTO warnings (guild_id, user_id, case_id, active, created_at) VALUES (?, ?, ?, 2, ?)')
+        .run('g1', 'u2', caseId, Date.now()),
+    /CHECK/i,
+  );
   db.close();
 });

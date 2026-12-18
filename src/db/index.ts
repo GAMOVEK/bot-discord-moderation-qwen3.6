@@ -151,6 +151,15 @@ export function openDatabase(path: string): { db: DB; cache: DatabaseCache } {
   }
   const db = new Database(path);
 
+  // auto_vacuum must be INCREMENTAL (2) for incremental_vacuum to reclaim pages.
+  // On existing databases the mode change only takes effect after a VACUUM,
+  // so run one when the stored mode is not yet 2. Set before ensureSchema so
+  // new databases get the mode from the start.
+  if ((db.pragma('auto_vacuum', { simple: true }) as number) !== 2) {
+    db.pragma('auto_vacuum = 2');
+    db.exec('VACUUM');
+  }
+
   // WAL mode: enables concurrent reads/writes and faster writes.
   db.pragma('journal_mode = WAL');
   // Enable foreign key constraints.

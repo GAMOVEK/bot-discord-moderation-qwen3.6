@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AutomodState, bootstrapAutomodState } from '../src/lib/automodState.js';
-import type { DB } from '../src/db/index.js';
+import { openDatabase, type DB } from '../src/db/index.js';
+import { recordAutomodEvent } from '../src/db/automodEvents.js';
 import type { AppContext } from '../src/context.js';
 import type { CaseRow } from '../src/db/cases.js';
 
@@ -204,4 +205,23 @@ test('AutomodState.seedMessages: events older than 30 min are pruned', () => {
   state.seedMessages([oldEvent]);
   const timestamps = state.recordMessage('g1', 'ch1', 'spammer', now);
   assert.equal(timestamps.length, 1); // only current message, old was pruned
+});
+
+// ── Restart resilience regression (require-in-ESM fix) ──────────────
+
+test('bootstrapAutomodState: seeds anti-spam messages from automod_events after restart', () => {
+  const { db, cache } = openDatabase(':memory:');
+  const ctx = { db, cache } as AppContext;
+  // Simulate spam activity recorded before a restart.
+  recordAutomodEvent(ctx, 'g1', 'ch1', 'spammer');
+  recordAutomodEvent(ctx, 'g1', 'ch1', 'spammer');
+  // Restart: fresh in-memory state bootstrapped from the DB.
+  const state = new AutomodState();
+  bootstrapAutomodState(state, ctx, 'g1');
+  // The next message must see the seeded timestamps, proving the anti-spam
+  // window survived the restart. Regression: require() is undefined in ESM,
+  // so the old code silently skipped seeding and this returned 1.
+  const timestamps = state.recordMessage('g1', 'ch1', 'spammer', Date.now());
+  assert.equal(timestamps.length, 3); // 2 seeded + 1 new
+  db.close();
 });
