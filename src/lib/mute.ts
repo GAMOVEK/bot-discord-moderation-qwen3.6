@@ -34,6 +34,14 @@ export function findMutedRole(guild: Guild): Role | undefined {
 export async function ensureMutedRole(guild: Guild): Promise<Role> {
   const existing = findMutedRole(guild);
   if (existing) return existing;
+  const me = guild.members.me;
+  if (me) {
+    const highestRole = guild.roles.everyone;
+    const botHighestRole = me.roles.highest;
+    if (botHighestRole.comparePositionTo(highestRole) <= 0) {
+      throw new Error('Bot role position is not above the @everyone role; cannot create the Muted role.');
+    }
+  }
   return guild.roles.create({
     name: MUTED_ROLE_NAME,
     permissions: [],

@@ -76,18 +76,25 @@ function validateAction(action: string): AutoModAction {
 
 /**
  * Ensures a guild_settings row exists, then returns it.
- * Uses a transaction for atomicity (INSERT OR IGNORE + SELECT).
+ * Uses INSERT OR IGNORE ... RETURNING for the common case (first lookup),
+ * falling back to SELECT when the row already exists. Single transaction.
+ *
+ * Requires SQLite 3.35+ (RETURNING clause); better-sqlite3 ≥10.0.0.
  */
 function getOrInsertSettings(ctx: AppContext, guildId: string): SettingsRow {
-  const ensure = ctx.db.transaction((id: string) => {
-    ctx.db.prepare('INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?)').run(id);
+  const ensure = ctx.db.transaction((id: string): SettingsRow | undefined => {
+    let row = ctx.db
+      .prepare('INSERT OR IGNORE INTO guild_settings (guild_id) VALUES (?) RETURNING *')
+      .get(id) as SettingsRow | undefined;
+    if (row) return row;
+    row = ctx.db
+      .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
+      .get(id) as SettingsRow | undefined;
+    return row;
   });
-  ensure(guildId);
-  const row = ctx.db
-    .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
-    .get(guildId) as SettingsRow | undefined;
+  const row = ensure(guildId);
   if (!row) {
-    throw new Error(`guild_settings row missing after insert for guild ${guildId}`);
+    throw new Error(`Failed to initialize settings for guild ${guildId}: INSERT OR IGNORE succeeded but row not found. This indicates external deletion of the row.`);
   }
   return row;
 }

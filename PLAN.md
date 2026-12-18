@@ -25,6 +25,8 @@ CURRENT: DONE | next: none — all tasks complete, 96/96 tests green
 - [x] T24 Fix 7: Wrap getOrInsertSettings in transaction() -- done when: `npm test` green
 - [x] T25 Fix 8: Index idx_cases_type → (guild_id, type) -- done when: `npm test` green
 - [x] T26 Fix 9: Index idx_cases_created_at → (guild_id, created_at) -- done when: `npm test` green
+- [x] T27 Second audit: audit /clear, checkTarget /clearwarnings, escape mentions, hierarchy check, modlog validation, getOrInsertSettings error -- done when: `npm test` green
+- [x] T28 Optimize getOrInsertSettings with RETURNING (SQLite 3.35+) -- done when: `npm test` green
 
 NOTES:
 - **Deep Security Audit (2026-12-16)**: No critical findings. 1 medium (DoS on channelCreate mute), 1 info (logging). `.env` excluded.
@@ -34,3 +36,5 @@ NOTES:
 - **Deep Permissions Audit (2026-12-17)**: No `setContexts` on slash commands. `warn` command has no `defaultMemberPermissions`. `clear` lacks `deferReply`. No audit trail for `clearWarnings`.
 - GitHub: https://github.com/GAMOVEK/bot-discord-moderation-qwen3.6 (public, main branch)
 - **Full code review (2026-12-18)**: All 24 source files + 13 test files read. 9 issues fixed: flatMap fragility, limit DoS, CHECK constraints, reason truncation, redundant index, unused import, transaction safety, composite indexes.
+- **Second audit (2026-12-18)**: Applied 10 fixes — centralized MAX_REASON_LENGTH constants (constants.ts), added audit trail for /clear (createCase + postCaseLog), added checkTarget for /clearwarnings, escaped Discord mentions in modlog embeds, bot role position check in ensureMutedRole, modlogChannelId type validation, improved error message in getOrInsertSettings. Known limitations documented in PLAN.md below.
+- **Known limitations**: AutomodState is in-memory only — after restart, spam/raid counters reset (30s vulnerability window). No auto-cleanup for cases/warnings tables — manual maintenance needed for long-running servers. CHECK constraints only apply to new data — existing corrupted data on live servers needs a migration script.

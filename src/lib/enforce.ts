@@ -4,9 +4,7 @@ import { createCase } from '../db/cases.js';
 import type { AutoModAction } from '../db/settings.js';
 import { postCaseLog } from './modlog.js';
 import { checkBotPermissions } from './permissions.js';
-
-/** Maximum length for a moderation reason before truncation (Discord API limit). */
-const MAX_REASON_LENGTH = 512;
+import { MAX_REASON_LENGTH_API } from './constants.js';
 
 const REQUIRED_PERMISSIONS: Record<AutoModAction, readonly PermissionsString[]> = {
   delete: ['ManageMessages'],
@@ -39,7 +37,7 @@ export async function applyAutomodAction(
 ): Promise<number | null> {
   if (member.permissions.has(PermissionFlagsBits.ManageGuild)) return null;
 
-  const trimmedReason = reason.length > MAX_REASON_LENGTH ? reason.slice(0, MAX_REASON_LENGTH) : reason;
+  const trimmedReason = reason.length > MAX_REASON_LENGTH_API ? reason.slice(0, MAX_REASON_LENGTH_API) : reason;
 
   const botCheck = checkBotPermissions(guild, REQUIRED_PERMISSIONS[action]);
   if (!botCheck.ok) {

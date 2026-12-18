@@ -26,6 +26,10 @@ export function createModlogCommand(ctx: AppContext): SlashCommand {
           return;
         }
         const channel = interaction.options.getChannel('channel', true);
+        if (channel.type !== ChannelType.GuildText) {
+          await interaction.reply({ content: 'The mod log channel must be a text channel.', ephemeral: true });
+          return;
+        }
         updateSettings(ctx, interaction.guild.id, { modlogChannelId: channel.id });
         await interaction.reply(`Mod log channel set to ${channel}.`);
       } catch (error) {

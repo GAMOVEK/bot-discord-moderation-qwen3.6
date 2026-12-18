@@ -18,26 +18,39 @@ const MUTE_CHANNEL_TYPES: readonly number[] = [
 import { ChannelType, type Guild, type GuildMember, type Role } from 'discord.js';
 
 function makeRole(overrides: Partial<Role> = {}): Role {
+  const isBotRole = overrides.name === 'Bot';
+  const pos = (overrides.position as number) ?? (isBotRole ? 2 : 1);
   return {
     name: overrides.name ?? 'Default',
     id: overrides.id ?? 'role1',
     permissions: overrides.permissions ?? null,
+    position: pos,
     ...(overrides as object),
+    comparePositionTo: (other: { position: number }) => pos - (other.position ?? 0),
   } as Role;
 }
 
-function makeGuild(overrides: { roles?: Role[]; channels?: unknown[] } = {}): Guild {
+function makeGuild(overrides: { roles?: Role[]; channels?: unknown[]; me?: GuildMember } = {}): Guild {
   const roles = overrides.roles ?? [];
   const channels = overrides.channels ?? [];
+  const everyoneRole = makeRole({ name: '@everyone', id: 'everyone' });
+  const botRole = makeRole({ name: 'Bot', id: 'bot-role' });
+  roles.push(botRole);
   return {
     roles: {
       cache: roles,
+      everyone: everyoneRole,
       create: async function (opts: { name: string; permissions: any; reason: string }): Promise<Role> {
         const newRole = makeRole({ name: opts.name, permissions: opts.permissions || [] });
         roles.push(newRole);
         return newRole;
       },
-    } as Guild['roles'],
+      me: botRole,
+      highest: botRole,
+    } as unknown as Guild['roles'],
+    members: {
+      me: overrides.me ?? ({ roles: { highest: botRole } } as GuildMember),
+    },
     channels: {
       cache: channels,
     } as Guild['channels'],
@@ -78,7 +91,7 @@ test('ensureMutedRole: creates role when missing', async () => {
   const result = await ensureMutedRole(guild);
   assert.equal(result.name, MUTED_ROLE_NAME);
   assert.equal(result.permissions?.toArray?.()?.length ?? 0, 0);
-  assert.equal((guild.roles.cache as Role[]).length, 1);
+  assert.ok((guild.roles.cache as Role[]).some((r) => r.name === MUTED_ROLE_NAME));
 });
 
 // ── MUTE_CHANNEL_TYPES ────────────────────────────────────────

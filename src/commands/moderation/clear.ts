@@ -1,9 +1,11 @@
 import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder, type Message } from 'discord.js';
 import type { AppContext } from '../../context.js';
+import { createCase } from '../../db/cases.js';
+import { postCaseLog } from '../../lib/modlog.js';
 import { checkBotPermissions } from '../../lib/permissions.js';
 import type { SlashCommand } from '../types.js';
 
-export function createClearCommand(_ctx: AppContext): SlashCommand {
+export function createClearCommand(ctx: AppContext): SlashCommand {
   const data = new SlashCommandBuilder()
     .setName('clear')
     .setDescription('Delete messages in this channel (younger than 14 days only, max 100)')
@@ -48,6 +50,15 @@ export function createClearCommand(_ctx: AppContext): SlashCommand {
         const deleted = await channel.bulkDelete(messages);
 
         const scope = user ? ` from ${user.tag}` : '';
+        const moderatorId = interaction.guild.members.me?.user.id ?? '0';
+        const caseId = createCase(ctx, {
+          guildId: interaction.guild.id,
+          type: 'clear',
+          userId: interaction.user.id,
+          moderatorId,
+          reason: `Purged ${deleted.size} message(s)${scope}`,
+        });
+        await postCaseLog(ctx, interaction.guild, caseId);
         await interaction.followUp(`Deleted ${deleted.size} message(s)${scope}.`);
       } catch (error) {
         console.error('clear command failed:', error);

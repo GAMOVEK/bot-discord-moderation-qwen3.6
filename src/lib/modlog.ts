@@ -5,6 +5,11 @@ import { getCase } from '../db/cases.js';
 import { getSettings } from '../db/settings.js';
 import { formatDuration } from './duration.js';
 
+/** Escapes Discord user/role/channel mention syntax to prevent injection in embed fields. */
+function escapeMentions(text: string): string {
+  return text.replace(/<@!?(\d+)>|<#(\d+)>|<@&(\d+)>/g, '[$1$2$3]');
+}
+
 /** Resolves the guild's configured mod log channel, or null when unset/unusable. */
 async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<SendableChannels | null> {
   const settings = getSettings(ctx, guild.id);
@@ -27,7 +32,7 @@ export async function postCaseLog(ctx: AppContext, guild: Guild, caseId: number)
       .addFields(
         { name: 'User', value: `<@${row.user_id}>`, inline: true },
         { name: 'Moderator', value: `<@${row.moderator_id}>`, inline: true },
-        { name: 'Reason', value: row.reason ?? 'No reason given', inline: false },
+        { name: 'Reason', value: escapeMentions(row.reason ?? 'No reason given'), inline: false },
       );
     if (row.duration_s !== null) {
       embed.addFields({ name: 'Duration', value: formatDuration(row.duration_s), inline: true });
