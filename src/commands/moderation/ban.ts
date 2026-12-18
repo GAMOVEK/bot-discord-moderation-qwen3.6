@@ -1,11 +1,13 @@
 import { InteractionContextType, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import type { AppContext } from '../../context.js';
-import type { SlashCommand } from '../types.js';
+import type { CaseType } from '../../db/cases.js';
 import { runModerationAction } from './shared.js';
+import type { ModerationAction } from './shared.js';
+import type { SlashCommand } from '../types.js';
 
 const SECONDS_PER_DAY = 86400;
 
-export function createBanCommand(ctx: AppContext): SlashCommand {
+export function createBanCommand(ctx: AppContext, customAction?: { type: CaseType; run?: ModerationAction['run'] }): SlashCommand {
   const data = new SlashCommandBuilder()
     .setName('ban')
     .setDescription('Ban a member from the server')
@@ -24,6 +26,12 @@ export function createBanCommand(ctx: AppContext): SlashCommand {
   return {
     data,
     execute(interaction) {
+      if (customAction) {
+        return runModerationAction(interaction, ctx, ['BanMembers'], {
+          type: customAction.type,
+          run: customAction.run ?? ((_guild, _member, _reason) => Promise.resolve('banned')),
+        });
+      }
       return runModerationAction(interaction, ctx, ['BanMembers'], {
         type: 'ban',
         async run(_guild, member, reason) {

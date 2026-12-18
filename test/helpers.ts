@@ -49,9 +49,10 @@ export function makeUser(overrides: Partial<User> = {}): User {
 
 export function makeMember(overrides: Partial<GuildMember> = {}): GuildMember {
   const user = overrides.user ?? makeUser();
-  const permissions: Map<number, boolean> = overrides.permissions ?? new Map();
+  const permissions: Map<number | bigint, boolean> = overrides.permissions ?? new Map();
   const highestRole = (overrides.roles as any)?.highest ?? makeRole({ position: 1 });
   const roleCache = (overrides.roles as any)?.cache ?? [makeRole({ position: 0, name: '@everyone' })];
+  const { permissions: _p, roles: _r, user: _u, ...rest } = overrides;
 
   return {
     user,
@@ -68,15 +69,17 @@ export function makeMember(overrides: Partial<GuildMember> = {}): GuildMember {
     } as GuildMember['roles'],
     permissions: {
       has: (perm: number | string) => {
-        if (typeof perm === 'string')
-          return permissions.has(PermissionFlagsBits[perm as keyof typeof PermissionFlagsBits] ?? -1);
-        return permissions.has(perm);
+        if (permissions.has(PermissionFlagsBits.Administrator)) return true;
+        const key = typeof perm === 'string'
+          ? PermissionFlagsBits[perm as keyof typeof PermissionFlagsBits] ?? BigInt(-1)
+          : BigInt(perm);
+        return permissions.has(key);
       },
     } as GuildMember['permissions'],
     timeout: async () => {},
     kick: async () => {},
     ban: async () => {},
-    ...(overrides as object),
+    ...(rest as object),
   } as GuildMember;
 }
 
@@ -85,11 +88,13 @@ export function makeGuild(overrides: {
   roles?: Role[];
   me?: GuildMember;
   moderator?: GuildMember;
+  members?: Partial<Guild['members']>;
 } = {}): Guild {
   const roles = overrides.roles ?? [];
   const everyoneRole = makeRole({ name: '@everyone', id: 'everyone', position: 0 });
+  const mutedRole = makeRole({ name: 'Muted', id: 'muted-role', position: 1 });
   const botRole = makeRole({ name: 'Bot', id: 'bot-role', position: 5 });
-  roles.push(botRole);
+  roles.push(mutedRole, botRole);
   const moderatorRole = makeRole({ name: 'Mod', id: 'mod-role', position: 4 });
   roles.push(moderatorRole);
 
@@ -112,11 +117,21 @@ export function makeGuild(overrides: {
       guild: {} as Guild,
     });
 
+  const membersCache = overrides.members?.cache ?? new Map([
+    [meUser.id, botMember],
+    [moderatorMember.id, moderatorMember],
+  ]);
+
+  const extraMembers = {
+    fetch: async (id: string) => membersCache.get(id) ?? null,
+    has: (id: string) => membersCache.has(id),
+  } as Guild['members'];
+
   return {
     id: overrides.id ?? 'guild1',
     ownerId: overrides.ownerId ?? 'owner1',
     roles: {
-      cache: roles,
+      cache: roles as Role[] & { has: (id: string) => boolean; find: (fn: (r: Role) => boolean) => Role | undefined },
       everyone: everyoneRole,
       create: async function (opts: { name: string; permissions: any; reason: string }): Promise<Role> {
         const newRole = makeRole({ name: opts.name, permissions: opts.permissions || [] });
@@ -125,19 +140,19 @@ export function makeGuild(overrides: {
       },
       me: botMember,
       highest: botRole,
+      has: (id: string) => roles.some(r => r.id === id),
+      find: (fn: (r: Role) => boolean) => roles.find(fn) ?? undefined,
     } as unknown as Guild['roles'],
     members: {
       me: botMember,
-      cache: new Map([
-        [meUser.id, botMember],
-        [moderatorMember.id, moderatorMember],
-      ]),
+      cache: membersCache,
+      ...extraMembers,
+      ...overrides.members,
     } as Guild['members'],
     channels: {
       cache: [],
       fetch: async () => ({ id: 'ch1' } as GuildChannel),
     } as Guild['channels'],
-    ...overrides,
   } as unknown as Guild;
 }
 
@@ -155,21 +170,72 @@ export function createMockAppContext(db: DB = createMockDB()): AppContext {
   return { db, cache: createMockCache(db) };
 }
 
-export function mockDbWithCases(db: DB): { cases: { type: string; userId: string }[]; db: DB } {
-  const cases: { type: string; userId: string }[] = [];
-  let nextId = 1;
+export function mockDbWithCases(db: DB): { cases: { type: string; userId: string; guildId: string; moderatorId: string; reason: string | null; durationS: number | null; id: number }[]; db: DB } {
+  const cases: { type: string; userId: string; guildId: string; moderatorId: string; reason: string | null; durationS: number | null; id: number }[] = [];
+  let nextCaseId = 1;
+  let nextWarningId = 1;
+  const warnings: { guild_id: string; user_id: string; case_id: number; reason: string | null; active: number }[] = [];
+
+  const preparedStatements = new Map<string, { sql: string }>();
+
   db.prepare = function (sql: string) {
+    const stmt = { sql };
+    preparedStatements.set(sql, stmt);
+
     return {
       run: (...args: any[]) => {
         if (sql.includes('INSERT INTO cases')) {
-          const result = { lastInsertRowid: nextId++ };
-          return result as any;
+          const [guildId, type, userId, moderatorId, reason, durationS] = args;
+          const id = nextCaseId++;
+          cases.push({ type, userId, guildId, moderatorId, reason, durationS, id });
+          return { lastInsertRowid: id } as any;
         }
-        return { lastInsertRowid: nextId++, changes: 0 } as any;
+        if (sql.includes('INSERT INTO warnings')) {
+          const id = nextWarningId++;
+          warnings.push({ guild_id: args[0], user_id: args[1], case_id: args[2], reason: args[3], active: 1 });
+          return { lastInsertRowid: id } as any;
+        }
+        if (sql.includes('UPDATE warnings SET active = 0')) {
+          return { changes: warnings.filter(w => w.active === 1).length } as any;
+        }
+        return { lastInsertRowid: 0, changes: 0 } as any;
       },
-      get: () => undefined,
-      all: () => [],
-    };
+      get: function (this: any, ...args: any[]) {
+        if (sql.includes('SELECT * FROM cases WHERE guild_id = ? AND id = ?')) {
+          const [guildId, id] = args;
+          const match = cases.find(c => c.guildId === guildId && c.id === id);
+          if (!match) return undefined;
+          return {
+            id: match.id,
+            guild_id: guildId,
+            guildId: guildId,
+            type: match.type,
+            user_id: match.userId,
+            userId: match.userId,
+            moderator_id: match.moderatorId,
+            moderatorId: match.moderatorId,
+            reason: match.reason,
+            duration_s: match.durationS,
+            durationS: match.durationS,
+            created_at: Date.now(),
+          };
+        }
+        if (sql.includes('SELECT COUNT(*) AS n')) {
+          return { n: warnings.length };
+        }
+        return undefined;
+      },
+      all: (...args: any[]) => {
+        if (sql.includes('SELECT * FROM warnings WHERE guild_id = ? AND user_id = ? AND active = 1 ORDER BY id')) {
+          return warnings.filter(w => w.active === 1);
+        }
+        if (sql.includes('SELECT * FROM cases WHERE guild_id = ? ORDER BY id DESC LIMIT ?')) {
+          const [, guildId, limit] = args;
+          return cases.filter(c => c.guildId === guildId).slice(0, limit as number);
+        }
+        return [];
+      },
+    } as never;
   } as never;
   db.transaction = ((fn: any) => fn) as never;
   return { cases, db };
