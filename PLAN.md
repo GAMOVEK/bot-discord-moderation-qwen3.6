@@ -1,5 +1,5 @@
-CURRENT: T29 Priority 1 — Security: permissions, hierarchy, owner protection | next: fix checkTarget, enforce, clearwarnings
-last green: npm test (96/96)
+CURRENT: T32 Priority 2 reliability: automodState anti-raid restart resilience + tests | next: bounded stale state after restart
+last green: npm test (107/107)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -28,9 +28,9 @@ last green: npm test (96/96)
 - [x] T26 Fix 9: Index idx_cases_created_at → (guild_id, created_at) -- done when: `npm test` green
 - [x] T27 Second audit: audit /clear, checkTarget /clearwarnings, escape mentions, hierarchy check, modlog validation, getOrInsertSettings error -- done when: `npm test` green
 - [x] T28 Optimize getOrInsertSettings with RETURNING (SQLite 3.35+) -- done when: `npm test` green
-- [ ] T29 Priority 1 security: `checkTarget` add guild owner protection + tests -- done when: `checkTarget` blocks owner, tests pass
-- [ ] T30 Priority 1 security: `enforce.ts` add explicit guild owner bypass + tests -- done when: automod skips owner, tests pass
-- [ ] T31 Priority 1 security: `clearwarnings` add `checkHierarchy` + test -- done when: hierarchy verified, test passes
+- [x] T29 Priority 1 security: `checkTarget` add guild owner protection + tests -- done when: `checkTarget` blocks owner, tests pass
+- [x] T30 Priority 1 security: `enforce.ts` add explicit guild owner bypass + tests -- done when: automod skips owner, tests pass
+- [x] T31 Priority 1 security: `clearwarnings` add `checkHierarchy` + test -- done when: hierarchy verified, test passes
 - [ ] T32 Priority 2 reliability: automodState anti-raid restart resilience + tests -- done when: bounded stale state, tests pass
 - [ ] T33 Priority 2 reliability: prevent duplicate automod actions on same message/event -- done when: dedup logic, tests pass
 - [ ] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions -- done when: retry with delay, tests pass
@@ -51,3 +51,6 @@ NOTES:
 - **Full code review (2026-12-18)**: All 24 source files + 13 test files read. 9 issues fixed: flatMap fragility, limit DoS, CHECK constraints, reason truncation, redundant index, unused import, transaction safety, composite indexes.
 - **Second audit (2026-12-18)**: Applied 10 fixes — centralized MAX_REASON_LENGTH constants (constants.ts), added audit trail for /clear (createCase + postCaseLog), added checkTarget for /clearwarnings, escaped Discord mentions in modlog embeds, bot role position check in ensureMutedRole, modlogChannelId type validation, improved error message in getOrInsertSettings. Known limitations documented in PLAN.md below.
 - **Known limitations**: AutomodState is in-memory only — after restart, spam/raid counters reset (30s vulnerability window). No auto-cleanup for cases/warnings tables — manual maintenance needed for long-running servers. CHECK constraints only apply to new data — existing corrupted data on live servers needs a migration script.
+- **T29 (pushed)**: `checkTarget` blocks guild owner. 6 new tests in `permissions.test.ts`. Commit `97a2417`.
+- **T30 (pushed)**: `enforce.ts` skips guild owner in automod actions. 1 new test in `enforce.test.ts`. Commit `97a2417`.
+- **T31 (pushed)**: `clearwarnings` adds `checkHierarchy` between `checkTarget` and action. 5 new tests in `test/clearwarnings.test.ts`. Build + 107/107 tests green.
