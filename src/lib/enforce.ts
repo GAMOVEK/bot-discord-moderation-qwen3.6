@@ -5,6 +5,7 @@ import type { AutoModAction } from '../db/settings.js';
 import { postCaseLog } from './modlog.js';
 import { checkBotPermissions } from './permissions.js';
 import { MAX_REASON_LENGTH_API } from './constants.js';
+import { retryWithBackoff } from './backoff.js';
 
 const REQUIRED_PERMISSIONS: Record<AutoModAction, readonly PermissionsString[]> = {
   delete: ['ManageMessages'],
@@ -50,20 +51,20 @@ export async function applyAutomodAction(
     switch (action) {
       case 'delete': {
         if (!options.message) return null;
-        await options.message.delete();
+        await retryWithBackoff(async () => options.message!.delete());
         break;
       }
       case 'timeout': {
         const seconds = options.durationS ?? DEFAULT_TIMEOUT_SECONDS;
-        await member.timeout(seconds * 1000, trimmedReason);
+        await retryWithBackoff(async () => member.timeout(seconds * 1000, trimmedReason));
         break;
       }
       case 'kick': {
-        await member.kick(trimmedReason);
+        await retryWithBackoff(async () => member.kick(trimmedReason));
         break;
       }
       case 'ban': {
-        await member.ban({ reason: trimmedReason });
+        await retryWithBackoff(async () => member.ban({ reason: trimmedReason }));
         break;
       }
     }

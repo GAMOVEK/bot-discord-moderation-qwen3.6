@@ -1,5 +1,5 @@
-CURRENT: T33 Priority 2 reliability: prevent duplicate automod actions on same message/event | next: dedup by message ID
-last green: npm test (112/112)
+CURRENT: T35 Priority 2 reliability: sanction + modlog consistency (atomic case + log) | next: error handling
+last green: npm test (131/131)
 - [x] T1 Scaffold project (package.json, tsconfig, .gitignore, .env.example) -- done when: `npm install` exits 0
 - [x] T2 Config + SQLite schema/data access (src/config.ts, src/db/*) -- done when: `npm run build` green
 - [x] T3 Lib: duration parser, permission/hierarchy checks, automod pure rules -- done when: `npm run build` green
@@ -32,8 +32,8 @@ last green: npm test (112/112)
 - [x] T30 Priority 1 security: `enforce.ts` add explicit guild owner bypass + tests -- done when: automod skips owner, tests pass
 - [x] T31 Priority 1 security: `clearwarnings` add `checkHierarchy` + test -- done when: hierarchy verified, test passes
 - [x] T32 Priority 2 reliability: automodState anti-raid restart resilience + tests -- done when: bounded stale state, tests pass
-- [ ] T33 Priority 2 reliability: prevent duplicate automod actions on same message/event -- done when: dedup logic, tests pass
-- [ ] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions -- done when: retry with delay, tests pass
+- [x] T33 Priority 2 reliability: prevent duplicate automod actions on same message/event — done when: dedup logic, tests pass
+- [x] T34 Priority 2 reliability: Discord 429 rate-limit backoff in automod actions — done when: retry with delay, tests pass
 - [ ] T35 Priority 2 reliability: ensure sanction + modlog consistency (atomic case + log) -- done when: error handling, tests pass
 - [ ] T36 Priority 3 tests: permission/bypass integration tests (all commands) -- done when: 20+ new tests, all green
 - [ ] T37 Priority 3 tests: automod integration tests (spam, raid, links, mentions) -- done when: coverage, all green
@@ -55,3 +55,5 @@ NOTES:
 - **T30 (pushed)**: `enforce.ts` skips guild owner in automod actions. 1 new test in `enforce.test.ts`. Commit `97a2417`.
 - **T31 (pushed)**: `clearwarnings` adds `checkHierarchy` between `checkTarget` and action. 5 new tests in `test/clearwarnings.test.ts`. Build + 107/107 tests green.
 - **T32 (pushed)**: `AutomodState.bootstrap` seeds join timestamps from recent automod cases on startup, reducing the restart vulnerability window to the DB query time. `bootstrapAutomodState(ctx, guildId)` called per-guild in `ClientReady`. 10 tests in `automodstate.test.ts`.
+- **T33 (2026-12-18)**: `AutomodState` now tracks actioned message IDs with a 5-second dedup window. `isDuplicateMessage()` checks and prunes stale entries; `recordAction()` marks a message as actioned. Checked in `register.ts` before every automod action. 5 new tests.
+- **T34 (2026-12-18)**: `retryWithBackoff()` wraps Discord API calls in `enforce.ts` with exponential backoff and jitter for 429 rate-limit errors. `isRateLimitError()` detects 429 by `code`, `status`, or `statusCode` with message validation. Constants: `MAX_RETRIES=3`, `RETRY_BASE_DELAY_MS=1500`. Applied to delete/timeout/kick/ban API calls. 8 new tests in `backoff.test.ts`.

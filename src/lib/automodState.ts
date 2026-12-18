@@ -8,6 +8,8 @@ const MESSAGE_KEEP_MS = 10 * 60 * 1000;
 const JOIN_KEEP_MS = 60 * 1000;
 /** Maximum lookback when bootstrapping state from the database. */
 const BOOTSTRAP_LOOKBACK_MS = 30 * 60 * 1000;
+/** Cooldown window for message dedup — prevents duplicate actions on the same message. */
+const DEDUP_WINDOW_MS = 5_000;
 
 /**
  * In-memory timestamp tracking for automod rules. After startup, state is
@@ -17,6 +19,8 @@ const BOOTSTRAP_LOOKBACK_MS = 30 * 60 * 1000;
 export class AutomodState {
   private readonly messageTimestamps = new Map<string, number[]>();
   private readonly joinTimestamps = new Map<string, number[]>();
+  /** Message IDs that have been actioned; pruned automatically by DEDUP_WINDOW_MS. */
+  private readonly actionedMessages = new Map<string, number>();
 
   /** Records a message and returns that user's timestamps in the channel (pruned). */
   recordMessage(guildId: string, channelId: string, userId: string, nowMs: number): number[] {
@@ -33,6 +37,24 @@ export class AutomodState {
     const updated = pruneTimestamps([...previous, nowMs], nowMs, JOIN_KEEP_MS);
     this.joinTimestamps.set(guildId, updated);
     return updated;
+  }
+
+  /**
+   * Checks whether the given message ID was already actioned within the dedup window.
+   * Prunes stale entries older than DEDUP_WINDOW_MS.
+   */
+  isDuplicateMessage(messageId: string, nowMs: number): boolean {
+    // Prune stale entries first
+    for (const [id, ts] of this.actionedMessages) {
+      if (nowMs - ts >= DEDUP_WINDOW_MS) this.actionedMessages.delete(id);
+    }
+    const recorded = this.actionedMessages.get(messageId);
+    return recorded !== undefined && nowMs - recorded < DEDUP_WINDOW_MS;
+  }
+
+  /** Marks a message ID as actioned so it won't trigger duplicate automod actions. */
+  recordAction(messageId: string, nowMs: number): void {
+    this.actionedMessages.set(messageId, nowMs);
   }
 
   /**

@@ -131,3 +131,45 @@ test('bootstrapAutomodState: handles DB errors gracefully', () => {
   const seeded = bootstrapAutomodState(state, ctx, 'g1');
   assert.strictEqual(seeded, false);
 });
+
+// ── Message dedup (T33) ──────────────────────────────────────────
+
+test('AutomodState.isDuplicateMessage: same message ID returns true within window', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  state.recordAction('msg1', now);
+  assert.equal(state.isDuplicateMessage('msg1', now + 1000), true);
+  assert.equal(state.isDuplicateMessage('msg1', now + 4000), true);
+});
+
+test('AutomodState.isDuplicateMessage: message ID expired returns false', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  state.recordAction('msg1', now);
+  assert.equal(state.isDuplicateMessage('msg1', now + 5000), false);
+});
+
+test('AutomodState.isDuplicateMessage: different message IDs are independent', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  state.recordAction('msg1', now);
+  assert.equal(state.isDuplicateMessage('msg1', now + 1000), true);
+  assert.equal(state.isDuplicateMessage('msg2', now + 1000), false);
+});
+
+test('AutomodState.isDuplicateMessage: stale entries are pruned on access', () => {
+  const state = new AutomodState();
+  const now = Date.now();
+  state.recordAction('old1', now - 10_000);
+  state.recordAction('old2', now - 8_000);
+  // Access triggers pruning
+  state.recordAction('msg1', now);
+  assert.equal(state.isDuplicateMessage('msg1', now), true);
+  // Old entries should have been pruned by isDuplicateMessage call
+  assert.equal(state.isDuplicateMessage('old1', now), false);
+});
+
+test('AutomodState.isDuplicateMessage: not recorded returns false', () => {
+  const state = new AutomodState();
+  assert.equal(state.isDuplicateMessage('unknown', Date.now()), false);
+});

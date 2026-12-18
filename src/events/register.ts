@@ -57,6 +57,10 @@ export function registerEvents(client: Client, ctx: AppContext): void {
 
   client.on(Events.MessageCreate, async (message) => {
     if (message.author.bot || !message.guild) return;
+
+    // Skip messages that were already actioned (dedup window).
+    if (state.isDuplicateMessage(message.id, Date.now())) return;
+
     const settings = getSettings(ctx, message.guild.id);
     if (!settings.automodEnabled) return;
     const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
@@ -72,6 +76,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
           message,
           durationS: spam.durationS,
         });
+        state.recordAction(message.id, now);
         return;
       }
     }
@@ -80,6 +85,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
       await applyAutomodAction(ctx, message.guild, member, settings.antiLinks.action, 'Automod: link detected', {
         message,
       });
+      state.recordAction(message.id, now);
       return;
     }
 
@@ -90,6 +96,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
         await applyAutomodAction(ctx, message.guild, member, mentions.action, 'Automod: excessive mentions detected', {
           message,
         });
+        state.recordAction(message.id, now);
         return;
       }
     }
