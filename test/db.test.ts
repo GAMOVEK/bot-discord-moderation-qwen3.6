@@ -200,6 +200,55 @@ test('pruneOldCases removes excess cases per guild', () => {
   assert.equal(remaining.n, 3);
 });
 
+test('pruneOldCases removes dependent warnings without FK errors', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const caseIds: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    caseIds.push(
+      createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' }),
+    );
+  }
+  for (const caseId of caseIds) {
+    ctx.db
+      .prepare('INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 1)')
+      .run('g1', 'u1', caseId, Date.now());
+  }
+
+  const removed = pruneOldCases(ctx, 'g1', 2);
+  assert.equal(removed, 2);
+  const warnings = ctx.db.prepare('SELECT COUNT(*) AS n FROM warnings').get() as { n: number };
+  assert.equal(warnings.n, 2);
+});
+
+test('cleanupOldData counts pruned cases and warnings per guild', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  // Exceed MAX_CASES_PER_GUILD (500) so the cleanup prunes cases, and exceed
+  // MAX_INACTIVE_WARNINGS (1000) with warnings on a surviving case so it
+  // prunes warnings too.
+  const insertWarning = ctx.db.prepare(
+    'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, ?)',
+  );
+  // warnings.case_id is UNIQUE, so each warning gets its own case: 502 active
+  // (pruned with their cases) plus 1001 inactive on later cases (one over the
+  // 1000 limit survives pruneOldCases and gets pruned by pruneInactiveWarnings).
+  for (let i = 0; i < 502; i++) {
+    const caseId = createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' });
+    insertWarning.run('g1', 'u1', caseId, Date.now(), 1);
+  }
+  for (let i = 0; i < 1001; i++) {
+    const caseId = createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' });
+    insertWarning.run('g1', 'u1', caseId, Date.now(), 0);
+  }
+
+  const result = cleanupOldData(ctx);
+  assert.ok(result.cases > 0, 'cleanup should prune old cases');
+  assert.ok(result.warnings > 0, 'cleanup should prune inactive warnings');
+});
+
 test('pruneInactiveWarnings removes excess inactive warnings', () => {
   const ctx = createTestCtx();
   ensureSchema(ctx.db);

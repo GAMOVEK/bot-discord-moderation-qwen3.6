@@ -5,6 +5,13 @@ import { getCase } from '../db/cases.js';
 import { getSettings } from '../db/settings.js';
 import { formatDuration } from './duration.js';
 import { retryWithBackoff } from './backoff.js';
+import { MAX_EMBED_FIELD_LENGTH } from './constants.js';
+
+/** Embed field values must be non-empty and at most 1024 chars or the API rejects the embed. */
+function embedFieldValue(text: string | null | undefined, fallback: string): string {
+  const trimmed = (text ?? '').trim();
+  return (trimmed || fallback).slice(0, MAX_EMBED_FIELD_LENGTH);
+}
 
 /** Escapes Discord user/role/channel mention syntax to prevent injection in embed fields. */
 function escapeMentions(text: string): string {
@@ -33,7 +40,7 @@ export async function postCaseLog(ctx: AppContext, guild: Guild, caseId: number)
       .addFields(
         { name: 'User', value: `<@${row.user_id}>`, inline: true },
         { name: 'Moderator', value: `<@${row.moderator_id}>`, inline: true },
-        { name: 'Reason', value: escapeMentions(row.reason ?? 'No reason given'), inline: false },
+        { name: 'Reason', value: escapeMentions(embedFieldValue(row.reason, 'No reason given')), inline: false },
       );
     if (row.duration_s !== null) {
       embed.addFields({ name: 'Duration', value: formatDuration(row.duration_s), inline: true });

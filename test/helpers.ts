@@ -364,6 +364,9 @@ export function createMockInteraction(overrides: {
     },
     followUp: async () => {},
     deferReply: async () => {},
+    editReply: async (opts: { content: string; ephemeral?: boolean } | string) => {
+      replies.push(typeof opts === 'string' ? { content: opts } : opts);
+    },
     update: async () => {},
     webhook: {} as never,
     inCachedGuild: () => true,

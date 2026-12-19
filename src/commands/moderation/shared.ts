@@ -69,18 +69,26 @@ export async function runModerationAction(
       return;
     }
 
+    // Sanction actions can take seconds (429 retries), so defer before running them.
+    await interaction.deferReply();
     const summary = await action.run(guild, member, reason);
-    const caseId = createCase(ctx, {
-      guildId: guild.id,
-      type: action.type,
-      userId: target.id,
-      moderatorId: moderator.id,
-      reason: trimReason(reason),
-      durationS: action.durationS ?? null,
-    });
-    if (action.afterCase) await action.afterCase(caseId, guild, member, trimReason(reason));
-    await postCaseLog(ctx, guild, caseId);
-    await interaction.reply(`${summary} (case #${caseId})`);
+    try {
+      const caseId = createCase(ctx, {
+        guildId: guild.id,
+        type: action.type,
+        userId: target.id,
+        moderatorId: moderator.id,
+        reason: trimReason(reason),
+        durationS: action.durationS ?? null,
+      });
+      if (action.afterCase) await action.afterCase(caseId, guild, member, trimReason(reason));
+      await postCaseLog(ctx, guild, caseId);
+      await interaction.editReply(`${summary} (case #${caseId})`);
+    } catch (recordError) {
+      // The sanction was applied; only the case recording failed.
+      console.error(`case recording for "${action.type}" failed:`, recordError);
+      await interaction.editReply(`${summary} — but recording the case failed.`);
+    }
   } catch (error) {
     console.error(`moderation action "${action.type}" failed:`, error);
     const content = 'The moderation action failed. Check my permissions and role hierarchy.';

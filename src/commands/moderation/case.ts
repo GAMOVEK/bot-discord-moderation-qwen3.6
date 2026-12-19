@@ -2,6 +2,7 @@ import { EmbedBuilder, InteractionContextType, SlashCommandBuilder } from 'disco
 import type { AppContext } from '../../context.js';
 import { getCase } from '../../db/cases.js';
 import { formatDuration } from '../../lib/duration.js';
+import { MAX_EMBED_FIELD_LENGTH } from '../../lib/constants.js';
 import type { SlashCommand } from '../types.js';
 
 export function createCaseCommand(ctx: AppContext): SlashCommand {
@@ -34,7 +35,7 @@ export function createCaseCommand(ctx: AppContext): SlashCommand {
             { name: 'Type', value: record.type, inline: true },
             { name: 'User', value: `<@${record.user_id}>`, inline: true },
             { name: 'Moderator', value: `<@${record.moderator_id}>`, inline: true },
-            { name: 'Reason', value: record.reason ?? 'None' },
+            { name: 'Reason', value: ((record.reason ?? '').trim() || 'None').slice(0, MAX_EMBED_FIELD_LENGTH) },
             { name: 'Date', value: `<t:${Math.floor(record.created_at / 1000)}:F>` },
           );
         if (record.duration_s !== null) {

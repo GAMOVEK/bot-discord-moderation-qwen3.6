@@ -88,6 +88,9 @@ function makeInteraction(overrides: {
     },
     followUp: async () => {},
     deferReply: async () => {},
+    editReply: async (opts: { content: string; ephemeral?: boolean } | string) => {
+      replies.push(typeof opts === 'string' ? { content: opts } : opts);
+    },
     _replies: replies,
   } as import('discord.js').ChatInputCommandInteraction & { _replies: { content: string; ephemeral?: boolean }[] };
 }

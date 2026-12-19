@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { createCase, getCase, listRecentCases, deleteCase, countActiveWarnings, addWarning, listActiveWarnings, clearWarnings, type CaseRow, type WarningRow } from '../src/db/cases.js';
+import { createCase, getCase, listRecentCases, countActiveWarnings, addWarning, listActiveWarnings, clearWarnings, type CaseRow, type WarningRow } from '../src/db/cases.js';
 
 function createTestCtx() {
   const db = new Database(':memory:');
