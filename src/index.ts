@@ -6,6 +6,14 @@ import { registerEvents } from './events/register.js';
 const config = loadConfig();
 const db = openDatabase(config.databasePath);
 
+// Log stray failures instead of letting a single unhandled rejection kill the bot.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught exception:', error);
+});
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,

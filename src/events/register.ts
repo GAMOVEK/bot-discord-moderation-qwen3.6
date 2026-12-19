@@ -41,19 +41,21 @@ export function registerEvents(client: Client, ctx: AppContext): void {
     for (const guild of readyClient.guilds.cache.values()) {
       bootstrapAutomodState(state, ctx, guild.id);
     }
-
-    // Periodic cleanup of old automod events and cases (every 15 min).
-    const cleanupTimer = setInterval(() => {
-      try {
-        const result = cleanupOldData(ctx);
-        if (result.automodEvents > 0 || result.cases > 0 || result.warnings > 0) {
-          console.log(`Automod cleanup: ${result.automodEvents} events, ${result.cases} cases, ${result.warnings} warnings removed.`);
-        }
-      } catch (error) {
-        console.error('Automod cleanup failed:', error);
-      }
-    }, CLEANUP_INTERVAL_MS);
   });
+
+  // Periodic cleanup of old automod events and cases (every 15 min).
+  // Registered once here, not inside ClientReady, which fires again on every
+  // reconnect and would stack a new interval each time.
+  setInterval(() => {
+    try {
+      const result = cleanupOldData(ctx);
+      if (result.automodEvents > 0 || result.cases > 0 || result.warnings > 0) {
+        console.log(`Automod cleanup: ${result.automodEvents} events, ${result.cases} cases, ${result.warnings} warnings removed.`);
+      }
+    } catch (error) {
+      console.error('Automod cleanup failed:', error);
+    }
+  }, CLEANUP_INTERVAL_MS);
 
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
@@ -73,67 +75,79 @@ export function registerEvents(client: Client, ctx: AppContext): void {
   });
 
   client.on(Events.MessageCreate, async (message) => {
-    if (message.author.bot || !message.guild) return;
+    try {
+      if (message.author.bot || !message.guild) return;
 
-    // Skip messages that were already actioned (dedup window).
-    if (state.isDuplicateMessage(message.id, Date.now())) return;
+      // Skip messages that were already actioned (dedup window).
+      if (state.isDuplicateMessage(message.id, Date.now())) return;
 
-    const settings = getSettings(ctx, message.guild.id);
-    if (!settings.automodEnabled) return;
-    const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
-    if (!member) return;
+      const settings = getSettings(ctx, message.guild.id);
+      if (!settings.automodEnabled) return;
+      const member = message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null));
+      if (!member) return;
 
-    const now = Date.now();
+      const now = Date.now();
 
-    const spam = settings.antiSpam;
-    if (spam.enabled) {
-      // Record event for anti-spam bootstrap resilience.
-      recordAutomodEvent(ctx, message.guild.id, message.channelId, message.author.id);
-      const timestamps = state.recordMessage(message.guild.id, message.channelId, message.author.id, now);
-      if (shouldTriggerSpam(timestamps, now, spam.windowS, spam.max)) {
-        await applyAutomodAction(ctx, message.guild, member, spam.action, 'Automod: message spam detected', {
-          message,
-          durationS: spam.durationS,
-        });
-        state.recordAction(message.id, now);
-        return;
+      const spam = settings.antiSpam;
+      if (spam.enabled) {
+        // Record event for anti-spam bootstrap resilience.
+        recordAutomodEvent(ctx, message.guild.id, message.channelId, message.author.id);
+        const timestamps = state.recordMessage(message.guild.id, message.channelId, message.author.id, now);
+        if (shouldTriggerSpam(timestamps, now, spam.windowS, spam.max)) {
+          await applyAutomodAction(ctx, message.guild, member, spam.action, 'Automod: message spam detected', {
+            message,
+            durationS: spam.durationS,
+          });
+          state.recordAction(message.id, now);
+          return;
+        }
       }
-    }
 
-    if (settings.antiLinks.enabled && containsLink(message.content)) {
-      await applyAutomodAction(ctx, message.guild, member, settings.antiLinks.action, 'Automod: link detected', {
-        message,
-      });
-      state.recordAction(message.id, now);
-      return;
-    }
-
-    const mentions = settings.antiMentions;
-    if (mentions.enabled) {
-      const count = countMentions(message.mentions.users.size, message.mentions.roles.size, message.mentions.everyone);
-      if (exceedsLimit(count, mentions.max)) {
-        await applyAutomodAction(ctx, message.guild, member, mentions.action, 'Automod: excessive mentions detected', {
+      if (settings.antiLinks.enabled && containsLink(message.content)) {
+        await applyAutomodAction(ctx, message.guild, member, settings.antiLinks.action, 'Automod: link detected', {
           message,
         });
         state.recordAction(message.id, now);
         return;
       }
+
+      const mentions = settings.antiMentions;
+      if (mentions.enabled) {
+        const count = countMentions(message.mentions.users.size, message.mentions.roles.size, message.mentions.everyone);
+        if (exceedsLimit(count, mentions.max)) {
+          await applyAutomodAction(ctx, message.guild, member, mentions.action, 'Automod: excessive mentions detected', {
+            message,
+          });
+          state.recordAction(message.id, now);
+          return;
+        }
+      }
+    } catch (error) {
+      console.error(`Automod message handling failed for message ${message.id}:`, error);
     }
   });
 
   client.on(Events.GuildMemberAdd, async (member) => {
-    await postJoinLog(ctx, member.guild, member);
-    const settings = getSettings(ctx, member.guild.id);
-    if (!settings.automodEnabled || !settings.antiRaid.enabled) return;
-    const now = Date.now();
-    const joins = state.recordJoin(member.guild.id, now);
-    if (shouldTriggerRaid(joins, now, RAID_WINDOW_MS, settings.antiRaid.joinsPerMin)) {
-      await applyAutomodAction(ctx, member.guild, member, settings.antiRaid.action, 'Automod: possible raid (too many joins per minute)');
+    try {
+      await postJoinLog(ctx, member.guild, member);
+      const settings = getSettings(ctx, member.guild.id);
+      if (!settings.automodEnabled || !settings.antiRaid.enabled) return;
+      const now = Date.now();
+      const joins = state.recordJoin(member.guild.id, now);
+      if (shouldTriggerRaid(joins, now, RAID_WINDOW_MS, settings.antiRaid.joinsPerMin)) {
+        await applyAutomodAction(ctx, member.guild, member, settings.antiRaid.action, 'Automod: possible raid (too many joins per minute)');
+      }
+    } catch (error) {
+      console.error(`GuildMemberAdd handling failed for member ${member.id}:`, error);
     }
   });
 
   client.on(Events.GuildMemberRemove, async (member) => {
-    await postLeaveLog(ctx, member.guild, member);
+    try {
+      await postLeaveLog(ctx, member.guild, member);
+    } catch (error) {
+      console.error(`GuildMemberRemove handling failed for member ${member.id}:`, error);
+    }
   });
 
   client.on(Events.ChannelCreate, async (channel) => {

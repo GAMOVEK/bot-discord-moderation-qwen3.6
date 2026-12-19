@@ -23,7 +23,7 @@ Bot de modération Discord en TypeScript (discord.js 14 + SQLite) : ban, kick, t
 
 ```bash
 npm install
-copy .env.example .env   # puis renseignez DISCORD_TOKEN dans .env
+copy .env.example .env   # puis renseignez DISCORD_TOKEN dans .env (optionnel : DATABASE_PATH, défaut data/modbot.db)
 npm run build
 npm start
 ```

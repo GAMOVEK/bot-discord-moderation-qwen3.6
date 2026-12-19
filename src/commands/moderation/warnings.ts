@@ -29,7 +29,10 @@ export function createWarningsCommand(ctx: AppContext): SlashCommand {
           (warning) =>
             `#${warning.case_id}${warning.reason ? ` — ${warning.reason}` : ''} — <t:${Math.floor(warning.created_at / 1000)}:f>`,
         );
-        await interaction.reply(`Active warnings for ${user.tag} (${warnings.length}):\n${lines.join('\n')}`);
+        const body = `Active warnings for ${user.tag} (${warnings.length}):\n${lines.join('\n')}`;
+        // Message content is capped at 2000 chars; keep room for the truncation marker.
+        const content = body.length > 2000 ? `${body.slice(0, 1996)}...` : body;
+        await interaction.reply(content);
       } catch (error) {
         console.error('warnings command failed:', error);
         const content = 'Could not fetch warnings.';

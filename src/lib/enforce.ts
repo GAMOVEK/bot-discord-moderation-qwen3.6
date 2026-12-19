@@ -75,11 +75,9 @@ export async function applyAutomodAction(
   }
 
   const timeoutSeconds = action === 'timeout' ? (options.durationS ?? DEFAULT_TIMEOUT_SECONDS) : null;
-  const me = guild.members.me;
-  if (!me) {
-    console.warn(`automod "${action}" skipped: bot not seen in guild ${guild.id}`);
-    return null;
-  }
+  // The action already succeeded, so the case must be recorded even if the bot's
+  // member object is momentarily unavailable; fall back to a placeholder moderator.
+  const moderatorId = guild.members.me?.user.id ?? '0';
 
   // Record the event for anti-spam bootstrap resilience.
   if (options.message) {
@@ -90,7 +88,7 @@ export async function applyAutomodAction(
     guildId: guild.id,
     type: `automod_${action}`,
     userId: member.id,
-    moderatorId: me.user.id,
+    moderatorId,
     channelId: options.message?.channelId ?? null,
     reason: trimmedReason,
     durationS: timeoutSeconds,

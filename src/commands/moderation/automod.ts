@@ -10,7 +10,7 @@ import {
   type AntiSpamSettings,
   type AutoModAction,
 } from '../../db/settings.js';
-import { formatDuration, parseDuration } from '../../lib/duration.js';
+import { MAX_TIMEOUT_SECONDS, formatDuration, parseDuration } from '../../lib/duration.js';
 import type { SlashCommand } from '../types.js';
 
 const ACTION_CHOICES = AUTOMOD_ACTIONS.map((action) => ({ name: action, value: action }));
@@ -20,8 +20,7 @@ function parseAction(value: string): AutoModAction | null {
 }
 
 function ruleState(enabled: boolean, action: AutoModAction, extra: string): string {
-  const actionLabel = action === 'timeout' ? extra : action;
-  return `${enabled ? 'enabled' : 'disabled'}${extra ? ` — ${extra}` : ''} → ${actionLabel}`;
+  return `${enabled ? 'enabled' : 'disabled'}${extra ? ` — ${extra}` : ''} → ${action}`;
 }
 
 export function createAutoModCommand(ctx: AppContext): SlashCommand {
@@ -143,7 +142,8 @@ export function createAutoModCommand(ctx: AppContext): SlashCommand {
               await interaction.reply({ content: 'Invalid duration. Use formats like 30s, 10m, 2h, 1d.', ephemeral: true });
               return;
             }
-            durationS = seconds;
+            // Discord rejects timeouts longer than 28 days, so clamp like /timeout does.
+            durationS = Math.min(seconds, MAX_TIMEOUT_SECONDS);
           }
           const patch: Partial<AntiSpamSettings> = {};
           if (enabled !== null) patch.enabled = enabled;

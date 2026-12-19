@@ -32,7 +32,7 @@ export function getRecentAutomodEvents(
   const cutoff = Date.now() - AUTOMOD_EVENT_KEEP_MS;
   return ctx.db
     .prepare(
-      'SELECT guild_id, channel_id, user_id, created_at FROM automod_events WHERE guild_id = ? AND created_at > ?',
+      'SELECT guild_id, channel_id, user_id, created_at FROM automod_events WHERE guild_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 2000',
     )
     .all(guildId, cutoff) as AutomodEventRow[];
 }
@@ -49,16 +49,22 @@ export function pruneAutomodEvents(ctx: AppContext): number {
 
 /**
  * Prunes old cases per guild, keeping only the most recent MAX_CASES_PER_GUILD.
- * Uses a subquery to delete older cases (cascade deletes warnings via FK).
- * Returns the number of rows removed.
+ * Warnings referencing pruned cases are deleted first: the FK has no
+ * ON DELETE CASCADE, so deleting a case with warnings would fail otherwise.
+ * Returns the number of case rows removed.
  */
 export function pruneOldCases(ctx: AppContext, guildId: string, maxCases: number = MAX_CASES_PER_GUILD): number {
-  const info = ctx.db
-    .prepare(
-      'DELETE FROM cases WHERE id IN (SELECT id FROM cases WHERE guild_id = ? ORDER BY id ASC LIMIT ?)',
-    )
-    .run(guildId, maxCases);
-  return info.changes;
+  return ctx.db.transaction((guildId: string, maxCases: number): number => {
+    const oldIds = ctx.db
+      .prepare('SELECT id FROM cases WHERE guild_id = ? ORDER BY id ASC LIMIT ?')
+      .all(guildId, maxCases) as { id: number }[];
+    if (oldIds.length === 0) return 0;
+    const placeholders = oldIds.map(() => '?').join(', ');
+    const args = oldIds.map((row) => row.id);
+    ctx.db.prepare(`DELETE FROM warnings WHERE case_id IN (${placeholders})`).run(...args);
+    const info = ctx.db.prepare(`DELETE FROM cases WHERE id IN (${placeholders})`).run(...args);
+    return info.changes;
+  })(guildId, maxCases);
 }
 
 /**
@@ -90,8 +96,14 @@ export function cleanupOldData(ctx: AppContext): {
   warnings: number;
 } {
   const events = pruneAutomodEvents(ctx);
-  // Cases and warnings are guild-scoped; run on all guilds is not supported
-  // without knowing guild IDs. The caller (e.g. a maintenance command) should
-  // iterate guilds. For now we prune automod events globally.
-  return { automodEvents: events, cases: 0, warnings: 0 };
+  const guildIds = ctx.db
+    .prepare('SELECT DISTINCT guild_id FROM cases')
+    .all() as { guild_id: string }[];
+  let cases = 0;
+  let warnings = 0;
+  for (const { guild_id } of guildIds) {
+    cases += pruneOldCases(ctx, guild_id);
+    warnings += pruneInactiveWarnings(ctx, guild_id);
+  }
+  return { automodEvents: events, cases, warnings };
 }
