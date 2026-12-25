@@ -49,8 +49,10 @@ export function pruneAutomodEvents(ctx: AppContext): number {
 
 /**
  * Prunes old cases per guild, keeping only the most recent MAX_CASES_PER_GUILD.
- * Warnings referencing pruned cases are deleted first: the FK has no
- * ON DELETE CASCADE, so deleting a case with warnings would fail otherwise.
+ * Cases with active warnings (active = 1) are never pruned, so warnings stay
+ * visible via their case. Inactive warnings referencing pruned cases are
+ * deleted first: the FK has no ON DELETE CASCADE, so deleting a case with
+ * warnings would fail otherwise.
  * Returns the number of case rows removed.
  */
 export function pruneOldCases(ctx: AppContext, guildId: string, maxCases: number = MAX_CASES_PER_GUILD): number {
@@ -61,7 +63,9 @@ export function pruneOldCases(ctx: AppContext, guildId: string, maxCases: number
     if (count.n <= maxCases) return 0;
     const toDelete = count.n - maxCases;
     const oldIds = ctx.db
-      .prepare('SELECT id FROM cases WHERE guild_id = ? ORDER BY id ASC LIMIT ?')
+      .prepare(
+        'SELECT id FROM cases WHERE guild_id = ? AND id NOT IN (SELECT case_id FROM warnings WHERE active = 1) ORDER BY id ASC LIMIT ?',
+      )
       .all(guildId, toDelete) as { id: number }[];
     if (oldIds.length === 0) return 0;
     const placeholders = oldIds.map(() => '?').join(', ');

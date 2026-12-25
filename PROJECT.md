@@ -34,6 +34,7 @@ npm 12.2.3
 - No enums (TS type-stripping friendly); string unions + const objects
 - Errors: explicit, no swallowed exceptions except logged DM failures
 - Secrets only via .env, never in code/logs
+- Versioning: every push to main gets a sequential git tag vN (v1, v2...), tag pushed too; package.json untouched
 
 ## Do not touch
 - .env (real token), *.db files (live data)
