@@ -22,14 +22,14 @@ export function createWarningsCommand(ctx: AppContext): SlashCommand {
         const user = interaction.options.getUser('member', true);
         const warnings = listActiveWarnings(ctx, interaction.guild.id, user.id);
         if (warnings.length === 0) {
-          await interaction.reply(`${user.tag} has no active warnings.`);
+          await interaction.reply(`${user.displayName} has no active warnings.`);
           return;
         }
         const lines = warnings.map(
           (warning) =>
             `#${warning.case_id}${warning.reason ? ` — ${warning.reason}` : ''} — <t:${Math.floor(warning.created_at / 1000)}:f>`,
         );
-        const body = `Active warnings for ${user.tag} (${warnings.length}):\n${lines.join('\n')}`;
+        const body = `Active warnings for ${user.displayName} (${warnings.length}):\n${lines.join('\n')}`;
         // Message content is capped at 2000 chars; keep room for the truncation marker.
         const content = body.length > 2000 ? `${body.slice(0, 1996)}...` : body;
         await interaction.reply(content);

@@ -49,6 +49,7 @@ export function makeUser(overrides: Partial<User> = {}): User {
     banner: overrides.banner ?? null,
     accentColor: overrides.accentColor ?? null,
     createdTimestamp: overrides.createdTimestamp ?? Date.now(),
+    displayName: overrides.displayName ?? overrides.globalName ?? 'user1',
     displayAvatarURL: overrides.displayAvatarURL ?? null,
     toString: overrides.toString ?? (() => `<@user1>`),
     ...(overrides as object),
@@ -66,6 +67,7 @@ export function makeMember(overrides: Partial<GuildMember> = {}): GuildMember {
     user,
     id: user.id,
     guild: overrides.guild as Guild,
+    displayName: (overrides as any).displayName ?? (user as any).displayName ?? user.username,
     roles: {
       highest: highestRole,
       cache: roleCache,
@@ -344,6 +346,10 @@ export function createMockInteraction(overrides: {
   const guild = overrides.guild ?? makeGuild();
   const member = overrides.member ?? guild.members.me as GuildMember;
   const targetMember = overrides.targetMember ?? makeMember({ user: makeUser({ id: 'target1' }), guild });
+  // Make the target resolvable via guild.members.fetch (runModerationAction fetches the member by id).
+  if (guild.members.cache && !guild.members.cache.has(targetMember.id)) {
+    guild.members.cache.set(targetMember.id, targetMember);
+  }
   const replies: { content: string }[] = [];
 
   return {
@@ -358,6 +364,10 @@ export function createMockInteraction(overrides: {
     deferred: overrides.deferred ?? false,
     options: {
       getMember: (name: string) => (name === 'member' ? targetMember : null) as GuildMember | null,
+      getUser: (name: string) => (name === 'member' ? targetMember.user : null) as User | null,
+      getString: (name: string) => (name === 'reason' ? ((overrides as any).reason ?? null) : null) as string | null,
+      getBoolean: (name: string) => (name === 'delete_message_seconds' ? ((overrides as any).deleteMessageSeconds ?? false) : false) as boolean,
+      getInteger: (name: string) => (name === 'duration' ? ((overrides as any).duration ?? null) : null) as number | null,
     } as never,
     reply: async (opts: { content: string; ephemeral?: boolean } | string) => {
       replies.push(opts);

@@ -8,7 +8,7 @@ import type { AppContext } from '../../context.js';
 import { createCase, type CaseType } from '../../db/cases.js';
 import { postCaseLog } from '../../lib/modlog.js';
 import { checkBotPermissions, checkHierarchy, checkTarget } from '../../lib/permissions.js';
-import { MAX_REASON_LENGTH_EMBED } from '../../lib/constants.js';
+import { MAX_REASON_LENGTH_API, MAX_REASON_LENGTH_EMBED } from '../../lib/constants.js';
 
 /** Truncates a reason to the maximum allowed length (embed limit). */
 export function trimReason(reason: string | null): string | null {
@@ -53,7 +53,7 @@ export async function runModerationAction(
 
     const member = await guild.members.fetch(target.id).catch(() => null);
     if (!member) {
-      await interaction.reply({ content: `Member ${target.tag} is not in this server.`, ephemeral: true });
+      await interaction.reply({ content: `Member ${target.displayName} is not in this server.`, ephemeral: true });
       return;
     }
 
@@ -71,7 +71,10 @@ export async function runModerationAction(
 
     // Sanction actions can take seconds (429 retries), so defer before running them.
     await interaction.deferReply();
-    const summary = await action.run(guild, member, reason);
+    // The Discord API rejects audit-log reasons longer than 512 characters;
+    // the full reason is still stored in the case record.
+    const apiReason = reason && reason.length > MAX_REASON_LENGTH_API ? reason.slice(0, MAX_REASON_LENGTH_API) : reason;
+    const summary = await action.run(guild, member, apiReason);
     try {
       const caseId = createCase(ctx, {
         guildId: guild.id,

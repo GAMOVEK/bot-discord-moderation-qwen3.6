@@ -31,13 +31,19 @@ test('clearwarnings: hierarchy check passes when moderator above target', async 
   const ctx = createMockAppContext(db as never);
   const guild = makeGuild();
   const target = makeMember({ user: makeUser({ id: 'target1' }), guild });
-  const interaction = createMockInteraction({ guild, targetMember: target });
+  // Human moderator (not the bot) with a role strictly above the target's,
+  // so the moderator-side hierarchy check is actually exercised.
+  const moderatorMember = makeMember({
+    user: makeUser({ id: 'mod1' }),
+    roles: { highest: makeRole({ name: 'Senior Mod', id: 'senior-mod', position: 8 }) } as any,
+  });
+  const interaction = createMockInteraction({ guild, targetMember: target, member: moderatorMember });
   const cmd = createClearWarningsCommand(ctx);
 
   await cmd.execute(interaction as never);
 
   assert.equal(cases.length, 1, 'should create a case');
-  assert.equal(cases[0].type, 'clear');
+  assert.equal(cases[0].type, 'clear_warnings');
   assert.ok(
     interaction.replies.some((r: any) => typeof r === 'string' ? r.includes('Cleared') : r.content?.includes('Cleared')),
     'expected reply containing "Cleared"'
@@ -142,13 +148,19 @@ test('clearwarnings: hierarchy check skipped for guild owner as moderator', asyn
     roles: [modRole, targetRole, botRole],
   });
 
-  const interaction = createMockInteraction({ guild, targetMember });
+  // The interaction member IS the owner ('mod1') with a role below the target's,
+  // so without the owner bypass this would fail the hierarchy check.
+  const ownerMember = makeMember({
+    user: makeUser({ id: 'mod1' }),
+    roles: { highest: modRole } as any,
+  });
+  const interaction = createMockInteraction({ guild, targetMember, member: ownerMember });
   const cmd = createClearWarningsCommand(ctx);
 
   await cmd.execute(interaction as never);
 
   assert.equal(cases.length, 1, 'owner should succeed despite lower role');
-  assert.equal(cases[0].type, 'clear');
+  assert.equal(cases[0].type, 'clear_warnings');
 });
 
 test('clearwarnings: target is bot — checkTarget blocks', async () => {

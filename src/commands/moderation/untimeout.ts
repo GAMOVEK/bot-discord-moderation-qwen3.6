@@ -19,7 +19,7 @@ export function createUntimeoutCommand(ctx: AppContext): SlashCommand {
         type: 'untimeout',
         async run(_guild, member, reason) {
           await member.timeout(null, reason ?? undefined);
-          return `Removed the timeout for ${member.user.tag}.`;
+          return `Removed the timeout for ${member.displayName}.`;
         },
       });
     },

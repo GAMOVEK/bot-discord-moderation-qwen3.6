@@ -21,7 +21,7 @@ export function createWarnCommand(ctx: AppContext): SlashCommand {
         async run(guild, member) {
           const active = countActiveWarnings(ctx, guild.id, member.id) + 1;
           const plural = active === 1 ? 'warning' : 'warnings';
-          return `Warned ${member.user.tag} (${active} active ${plural}).`;
+          return `Warned ${member.displayName} (${active} active ${plural}).`;
         },
         afterCase(caseId, guild, member, reason) {
           addWarning(ctx, guild.id, member.id, caseId, reason);

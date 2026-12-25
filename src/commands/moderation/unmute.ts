@@ -20,7 +20,7 @@ export function createUnmuteCommand(ctx: AppContext): SlashCommand {
         type: 'unmute',
         async run(guild, member, reason) {
           await removeMute(guild, member, reason);
-          return `Unmuted ${member.user.tag}.`;
+          return `Unmuted ${member.displayName}.`;
         },
       });
     },

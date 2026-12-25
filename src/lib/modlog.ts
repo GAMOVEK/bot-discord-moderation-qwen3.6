@@ -59,7 +59,7 @@ export async function postJoinLog(ctx: AppContext, guild: Guild, member: GuildMe
     const embed = new EmbedBuilder()
       .setColor(0x57f287)
       .setTitle('Member joined')
-      .setDescription(`<@${member.id}> (${member.user.tag})`)
+      .setDescription(`<@${member.id}> (${member.displayName})`)
       .addFields({
         name: 'Account created',
         value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`,

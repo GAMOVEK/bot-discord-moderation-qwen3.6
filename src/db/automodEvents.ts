@@ -55,9 +55,14 @@ export function pruneAutomodEvents(ctx: AppContext): number {
  */
 export function pruneOldCases(ctx: AppContext, guildId: string, maxCases: number = MAX_CASES_PER_GUILD): number {
   return ctx.db.transaction((guildId: string, maxCases: number): number => {
+    const count = ctx.db
+      .prepare('SELECT COUNT(*) AS n FROM cases WHERE guild_id = ?')
+      .get(guildId) as { n: number };
+    if (count.n <= maxCases) return 0;
+    const toDelete = count.n - maxCases;
     const oldIds = ctx.db
       .prepare('SELECT id FROM cases WHERE guild_id = ? ORDER BY id ASC LIMIT ?')
-      .all(guildId, maxCases) as { id: number }[];
+      .all(guildId, toDelete) as { id: number }[];
     if (oldIds.length === 0) return 0;
     const placeholders = oldIds.map(() => '?').join(', ');
     const args = oldIds.map((row) => row.id);
@@ -102,8 +107,11 @@ export function cleanupOldData(ctx: AppContext): {
   let cases = 0;
   let warnings = 0;
   for (const { guild_id } of guildIds) {
-    cases += pruneOldCases(ctx, guild_id);
+    // Warnings must be pruned BEFORE cases: pruneOldCases deletes warnings
+    // attached to pruned cases, which would otherwise drop the inactive
+    // count below the limit and make pruneInactiveWarnings a no-op.
     warnings += pruneInactiveWarnings(ctx, guild_id);
+    cases += pruneOldCases(ctx, guild_id);
   }
   return { automodEvents: events, cases, warnings };
 }

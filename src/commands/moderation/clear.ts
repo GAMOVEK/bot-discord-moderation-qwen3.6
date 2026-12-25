@@ -49,7 +49,7 @@ export function createClearCommand(ctx: AppContext): SlashCommand {
         const messages = await channel.messages.fetch(fetchOptions);
         const deleted = await channel.bulkDelete(messages);
 
-        const scope = user ? ` from ${user.tag}` : '';
+        const scope = user ? ` from ${user.displayName}` : '';
         const moderatorId = interaction.guild.members.me?.user.id ?? '0';
         const caseId = createCase(ctx, {
           guildId: interaction.guild.id,

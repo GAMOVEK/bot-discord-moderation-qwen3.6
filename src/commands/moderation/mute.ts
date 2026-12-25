@@ -20,7 +20,7 @@ export function createMuteCommand(ctx: AppContext): SlashCommand {
         type: 'mute',
         async run(guild, member, reason) {
           await applyMute(guild, member, reason);
-          return `Muted ${member.user.tag}.`;
+          return `Muted ${member.displayName}.`;
         },
       });
     },

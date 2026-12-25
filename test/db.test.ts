@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 2', () => {
-  assert.equal(SCHEMA_VERSION, 2);
+test('SCHEMA_VERSION is 3', () => {
+  assert.equal(SCHEMA_VERSION, 3);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -200,6 +200,39 @@ test('pruneOldCases removes excess cases per guild', () => {
   assert.equal(remaining.n, 3);
 });
 
+test('pruneOldCases keeps all cases when count is at or below the limit', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const guildId = 'g1';
+  // N < maxCases: nothing may be deleted.
+  for (let i = 0; i < 3; i++) {
+    createCase(ctx, {
+      guildId,
+      type: 'warn',
+      userId: 'u1',
+      moderatorId: 'mod1',
+    });
+  }
+  assert.equal(pruneOldCases(ctx, guildId, 5), 0);
+
+  // N == maxCases: still nothing may be deleted (boundary).
+  for (let i = 0; i < 2; i++) {
+    createCase(ctx, {
+      guildId,
+      type: 'warn',
+      userId: 'u1',
+      moderatorId: 'mod1',
+    });
+  }
+  assert.equal(pruneOldCases(ctx, guildId, 5), 0);
+
+  const remaining = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM cases WHERE guild_id = ?')
+    .get(guildId) as { n: number };
+  assert.equal(remaining.n, 5);
+});
+
 test('pruneOldCases removes dependent warnings without FK errors', () => {
   const ctx = createTestCtx();
   ensureSchema(ctx.db);
@@ -233,8 +266,9 @@ test('cleanupOldData counts pruned cases and warnings per guild', () => {
     'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, ?)',
   );
   // warnings.case_id is UNIQUE, so each warning gets its own case: 502 active
-  // (pruned with their cases) plus 1001 inactive on later cases (one over the
-  // 1000 limit survives pruneOldCases and gets pruned by pruneInactiveWarnings).
+  // plus 1001 inactive on later cases. pruneInactiveWarnings runs first and
+  // trims one over the 1000 limit; pruneOldCases then drops the oldest 1003
+  // cases (with their attached warnings).
   for (let i = 0; i < 502; i++) {
     const caseId = createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' });
     insertWarning.run('g1', 'u1', caseId, Date.now(), 1);
@@ -359,7 +393,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 2);
+  assert.equal(applied, 3);
 
   // Verify automod_events table was created
   const tables = db
@@ -377,7 +411,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 2));
+  assert.ok(migrations.some(m => m.version === 3));
 
   db.close();
 });
@@ -409,7 +443,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 2);
+  assert.equal(applied, 3);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -456,9 +490,9 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
   `);
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
-  // Now ensureSchema should only apply migration 1→2
+  // Now ensureSchema should apply migrations 1→2 and 2→3
   const applied = ensureSchema(db);
-  assert.equal(applied, 2);
+  assert.equal(applied, 3);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];

@@ -32,7 +32,7 @@ export function createTimeoutCommand(ctx: AppContext): SlashCommand {
         async run(_guild, member, reason) {
           await member.timeout(clamped * 1000, reason ?? undefined);
           const clampedNote = clamped < seconds ? ' (clamped to the 28d maximum)' : '';
-          return `Timed out ${member.user.tag} for ${formatDuration(clamped)}${clampedNote}.`;
+          return `Timed out ${member.displayName} for ${formatDuration(clamped)}${clampedNote}.`;
         },
       });
     },

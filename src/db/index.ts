@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS guild_settings (
 CREATE TABLE IF NOT EXISTS cases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   guild_id TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
+  type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'clear_warnings', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
   user_id TEXT NOT NULL,
   moderator_id TEXT NOT NULL,
   channel_id TEXT,
@@ -109,6 +109,40 @@ function runMigrations(db: DB): number {
       .all() as { name: string }[];
     if (!hasChannelId.some((c) => c.name === 'channel_id')) {
       db.exec('ALTER TABLE cases ADD COLUMN channel_id TEXT');
+    }
+  }
+
+  // Migration 2 → 3: add 'clear_warnings' to the cases type CHECK constraint.
+  // SQLite cannot ALTER a CHECK constraint, so the table is recreated.
+  // foreign_keys must be OFF around the drop/rename (it cannot be changed
+  // inside a transaction); warnings.case_id is restored by the rename.
+  if (version < 3) {
+    const table = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cases'")
+      .get() as { sql: string } | undefined;
+    if (table && !table.sql.includes('clear_warnings')) {
+      db.pragma('foreign_keys = OFF');
+      db.exec(`
+        CREATE TABLE cases_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          guild_id TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'clear_warnings', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
+          user_id TEXT NOT NULL,
+          moderator_id TEXT NOT NULL,
+          channel_id TEXT,
+          reason TEXT,
+          duration_s INTEGER,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO cases_new SELECT id, guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at FROM cases;
+        DROP TABLE cases;
+        ALTER TABLE cases_new RENAME TO cases;
+        CREATE INDEX IF NOT EXISTS idx_cases_guild ON cases (guild_id, id);
+        CREATE INDEX IF NOT EXISTS idx_cases_user ON cases (guild_id, user_id);
+        CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (guild_id, type);
+        CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
+      `);
+      db.pragma('foreign_keys = ON');
     }
   }
 

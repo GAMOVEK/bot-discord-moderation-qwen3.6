@@ -19,7 +19,7 @@ export function createKickCommand(ctx: AppContext): SlashCommand {
         type: 'kick',
         async run(_guild, member, reason) {
           await member.kick(reason ?? undefined);
-          return `Kicked ${member.user.tag}.`;
+          return `Kicked ${member.displayName}.`;
         },
       });
     },

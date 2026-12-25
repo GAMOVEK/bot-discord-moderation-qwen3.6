@@ -32,7 +32,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
   client.on(Events.ClientReady, async (readyClient) => {
     try {
       await readyClient.application.commands.set(commands.map((c) => c.data.toJSON()));
-      console.log(`Logged in as ${readyClient.user.tag}; registered ${commands.length} slash commands.`);
+      console.log(`Logged in as ${readyClient.user.displayName}; registered ${commands.length} slash commands.`);
     } catch (error) {
       console.error('Failed to register slash commands:', error);
     }

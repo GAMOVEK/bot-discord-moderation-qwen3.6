@@ -37,7 +37,7 @@ export function createBanCommand(ctx: AppContext, customAction?: { type: CaseTyp
         async run(_guild, member, reason) {
           const days = interaction.options.getInteger('delete_message_days') ?? 0;
           await member.ban({ deleteMessageSeconds: days * SECONDS_PER_DAY, reason: reason ?? undefined });
-          return `Banned ${member.user.tag}.`;
+          return `Banned ${member.displayName}.`;
         },
       });
     },
