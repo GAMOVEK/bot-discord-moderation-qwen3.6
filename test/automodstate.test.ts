@@ -225,3 +225,45 @@ test('bootstrapAutomodState: seeds anti-spam messages from automod_events after 
   assert.equal(timestamps.length, 3); // 2 seeded + 1 new
   db.close();
 });
+
+// ── Stale-key cleanup regression (security audit T67/T68) ───────────
+
+type StateInternals = { messageTimestamps: Map<string, number[]>; joinTimestamps: Map<string, number[]> };
+const internals = (s: AutomodState) => s as unknown as StateInternals;
+
+test('AutomodState.recordMessage: sweep deletes stale keys whose timestamps aged out', () => {
+  const state = new AutomodState();
+  const base = 1_000_000;
+  state.recordMessage('g1', 'ch1', 'u1', base);
+  state.recordMessage('g1', 'ch1', 'u2', base);
+  assert.equal(internals(state).messageTimestamps.size, 2);
+  // 31 minutes later: sweep runs (interval elapsed), u2's key is older than the
+  // 30-min retention window and must be removed; u1 is refreshed by this call.
+  state.recordMessage('g1', 'ch1', 'u1', base + 31 * 60 * 1000);
+  const keys = [...internals(state).messageTimestamps.keys()];
+  assert.deepEqual(keys, ['g1:ch1:u1']);
+});
+
+test('AutomodState.seedMessages: stale events prune to empty and delete the key', () => {
+  const state = new AutomodState();
+  const stale = {
+    guild_id: 'g1',
+    channel_id: 'ch1',
+    user_id: 'spammer',
+    created_at: Date.now() - 31 * 60 * 1000,
+  } as never;
+  state.seedMessages([stale]);
+  assert.equal(internals(state).messageTimestamps.size, 0);
+});
+
+test('AutomodState.recordJoin: sweep deletes stale guild join keys', () => {
+  const state = new AutomodState();
+  const base = 1_000_000;
+  state.recordJoin('g1', base);
+  state.recordJoin('g2', base);
+  assert.equal(internals(state).joinTimestamps.size, 2);
+  // Join retention is 1 minute; 2 minutes later g1 is stale and must be swept.
+  state.recordJoin('g2', base + 2 * 60 * 1000);
+  const keys = [...internals(state).joinTimestamps.keys()];
+  assert.deepEqual(keys, ['g2']);
+});
