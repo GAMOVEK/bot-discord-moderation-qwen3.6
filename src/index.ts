@@ -12,8 +12,13 @@ const db = openDatabase(config.databasePath);
 // flushed, then exit non-zero for the supervisor to restart. The factory in
 // shutdown.ts guards against double shutdown and bounds cleanup with a
 // watchdog timeout.
+// Assigned once registerEvents runs; called before the database closes so the
+// periodic cleanup timer cannot fire against a closed connection.
+let stopCleanup: (() => void) | undefined;
+
 const fatalShutdown = createFatalShutdown({
   closeDb: () => {
+    stopCleanup?.();
     db.db.close();
   },
 });
@@ -36,7 +41,7 @@ const client = new Client({
   partials: [Partials.Channel],
 });
 
-registerEvents(client, { db: db.db, cache: db.cache });
+stopCleanup = registerEvents(client, { db: db.db, cache: db.cache });
 
 client.login(config.token).catch((error) => {
   console.error('Failed to log in. Is DISCORD_TOKEN set correctly in .env?');

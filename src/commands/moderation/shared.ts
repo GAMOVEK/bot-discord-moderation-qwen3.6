@@ -20,8 +20,8 @@ export interface ModerationAction {
   type: CaseType;
   durationS?: number | null;
   run(guild: Guild, member: GuildMember, reason: string | null): Promise<string>;
-  /** Called after the case row is inserted (e.g. to link a warning row). */
-  afterCase?(caseId: number, guild: Guild, member: GuildMember, reason: string | null): void | Promise<void>;
+  /** Called after the case row is inserted (e.g. to link a warning row). May return a summary override. */
+  afterCase?(caseId: number, guild: Guild, member: GuildMember, reason: string | null): void | string | Promise<void | string>;
 }
 
 /**
@@ -74,7 +74,7 @@ export async function runModerationAction(
     // The Discord API rejects audit-log reasons longer than 512 characters;
     // the full reason is still stored in the case record.
     const apiReason = reason && reason.length > MAX_REASON_LENGTH_API ? reason.slice(0, MAX_REASON_LENGTH_API) : reason;
-    const summary = await action.run(guild, member, apiReason);
+    let summary = await action.run(guild, member, apiReason);
     try {
       const caseId = createCase(ctx, {
         guildId: guild.id,
@@ -84,7 +84,10 @@ export async function runModerationAction(
         reason: trimReason(reason),
         durationS: action.durationS ?? null,
       });
-      if (action.afterCase) await action.afterCase(caseId, guild, member, trimReason(reason));
+      if (action.afterCase) {
+        const override = await action.afterCase(caseId, guild, member, trimReason(reason));
+        if (typeof override === 'string') summary = override;
+      }
       await postCaseLog(ctx, guild, caseId);
       await interaction.editReply(`${summary} (case #${caseId})`);
     } catch (recordError) {

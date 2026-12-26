@@ -24,7 +24,7 @@ const RAID_WINDOW_MS = 60_000;
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
 /** Wires every bot event: command registration, slash commands, automod and mod logs. */
-export function registerEvents(client: Client, ctx: AppContext): void {
+export function registerEvents(client: Client, ctx: AppContext): () => void {
   const commands = createCommands(ctx);
   const commandsByName = new Map<string, SlashCommand>(commands.map((c) => [c.data.name, c]));
   const state = new AutomodState();
@@ -46,7 +46,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
   // Periodic cleanup of old automod events and cases (every 15 min).
   // Registered once here, not inside ClientReady, which fires again on every
   // reconnect and would stack a new interval each time.
-  setInterval(() => {
+  const cleanupTimer = setInterval(() => {
     try {
       const result = cleanupOldData(ctx);
       if (result.automodEvents > 0 || result.cases > 0 || result.warnings > 0) {
@@ -178,4 +178,7 @@ export function registerEvents(client: Client, ctx: AppContext): void {
       console.error(`Mute overwrite on new channel ${channel.id} failed:`, error);
     }
   });
+
+  // Lets the caller stop the periodic cleanup timer on shutdown.
+  return () => clearInterval(cleanupTimer);
 }

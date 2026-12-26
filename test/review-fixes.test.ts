@@ -54,8 +54,8 @@ test('index.ts routes both fatal handlers through the shared shutdown factory', 
   assert.ok(source.includes("process.on('unhandledRejection'"), 'must register unhandledRejection handler');
   assert.ok(source.includes('createFatalShutdown('), 'both handlers must share the shutdown factory');
   assert.ok(
-    /closeDb:\s*\(\)\s*=>\s*\{\s*db\.db\.close\(\);\s*\}/.test(source),
-    'shutdown must close the database to flush WAL',
+    /closeDb:\s*\(\)\s*=>\s*\{\s*stopCleanup\?\.\(\);\s*db\.db\.close\(\);\s*\}/.test(source),
+    'shutdown must stop the cleanup timer, then close the database to flush WAL',
   );
 
   const shutdownSource = readSource('../src/shutdown.ts');

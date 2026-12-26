@@ -62,7 +62,7 @@ async function applyBatch<T>(
     const batch = channels.slice(i, i + MUTE_BATCH_SIZE);
     await Promise.all(batch.map(process));
     if (i + MUTE_BATCH_SIZE < channels.length) {
-      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
 }

@@ -548,8 +548,12 @@ test('Error handling: caught errors reply with failure message', async () => {
   const db = {} as DB;
   mockDbWithCases(db);
   const ctx: AppContext = createMockAppContext(db);
-  const cmd = createBanCommand(ctx, { type: 'ban', run: async () => { throw new Error('Simulated failure'); } });
-  const interaction = makeInteraction();
+  const cmd = createBanCommand(ctx);
+  const failingMember = makeMember({
+    user: makeUser({ id: 'target1' }),
+    ban: async () => { throw new Error('Simulated failure'); },
+  });
+  const interaction = makeInteraction({ fetchMember: failingMember });
   await cmd.execute(interaction as never);
   assert.ok(interaction._replies.some(r =>
     r.content.toLowerCase().includes('failed') || r.content.toLowerCase().includes('permission'),

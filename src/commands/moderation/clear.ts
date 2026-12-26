@@ -47,10 +47,10 @@ export function createClearCommand(ctx: AppContext): SlashCommand {
           ? { limit: amount, filter: (message: Message) => message.author.id === user.id }
           : { limit: amount };
         const messages = await channel.messages.fetch(fetchOptions);
-        const deleted = await channel.bulkDelete(messages);
+        const deleted = await channel.bulkDelete(messages, true);
 
         const scope = user ? ` from ${user.displayName}` : '';
-        const moderatorId = interaction.guild.members.me?.user.id ?? '0';
+        const moderatorId = interaction.user.id;
         const caseId = createCase(ctx, {
           guildId: interaction.guild.id,
           type: 'clear',

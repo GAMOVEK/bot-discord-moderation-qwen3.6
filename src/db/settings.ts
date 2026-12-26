@@ -136,9 +136,30 @@ function rowToSettings(row: SettingsRow): GuildSettings {
   };
 }
 
+/** Settings are read on every message; cache per guild for a short TTL. */
+const SETTINGS_CACHE_TTL_MS = 30_000;
+
+interface CacheEntry {
+  settings: GuildSettings;
+  expiresAt: number;
+}
+
+// Keyed by ctx.db so distinct databases (e.g. in tests) never share entries.
+const settingsCache = new WeakMap<object, Map<string, CacheEntry>>();
+
 export function getSettings(ctx: AppContext, guildId: string): GuildSettings {
+  let byGuild = settingsCache.get(ctx.db);
+  if (!byGuild) {
+    byGuild = new Map();
+    settingsCache.set(ctx.db, byGuild);
+  }
+  const now = Date.now();
+  const cached = byGuild.get(guildId);
+  if (cached && cached.expiresAt > now) return cached.settings;
   const row = getOrInsertSettings(ctx, guildId);
-  return rowToSettings(row);
+  const settings = rowToSettings(row);
+  byGuild.set(guildId, { settings, expiresAt: now + SETTINGS_CACHE_TTL_MS });
+  return settings;
 }
 
 /** Whitelist of updatable columns to prevent SQL injection from dynamic queries. */
@@ -211,11 +232,16 @@ export function updateSettings(
     ctx.db.prepare(sql).run(...pairs.map(([, v]) => v), guildId);
   }
 
+  // Invalidate so the next getSettings reflects the update.
+  settingsCache.get(ctx.db)?.delete(guildId);
+
   const row = ctx.db
     .prepare('SELECT * FROM guild_settings WHERE guild_id = ?')
     .get(guildId) as SettingsRow | undefined;
   if (!row) {
     throw new Error(`guild_settings row missing after update for guild ${guildId}`);
   }
-  return rowToSettings(row);
+  const settings = rowToSettings(row);
+  settingsCache.get(ctx.db)?.set(guildId, { settings, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+  return settings;
 }
