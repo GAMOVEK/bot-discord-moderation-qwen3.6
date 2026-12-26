@@ -50,12 +50,12 @@ Les slash commands sont enregistrées **globalement** au démarrage : la premiè
 | `/kick <member> [reason]` | Expulse un membre |
 | `/timeout <member> <duration> [reason]` | Timeout natif (max 28 jours), ex. `10m`, `2h`, `1d` |
 | `/untimeout <member>` | Lève un timeout |
-| `/mute <member> [duration]` | Ajoute le rôle « Muted » (créé automatiquement s'il n'existe pas) et bloque l'écriture/voix dans les salons |
+| `/mute <member> [reason]` | Ajoute le rôle « Muted » (créé automatiquement s'il n'existe pas) et bloque l'écriture/voix dans les salons |
 | `/unmute <member>` | Retire le rôle « Muted » |
 | `/warn <member> [reason]` | Ajoute un avertissement (cas + warning) |
 | `/warnings <member>` | Liste les avertissements actifs d'un membre |
 | `/clearwarnings <member>` | Supprime tous les avertissements actifs |
-| `/clear <amount> [user] [contains]` | Purge les messages (max 1000, limite API : 100 par lot) |
+| `/clear <amount> [user]` | Purge les messages (1–100, messages de plus de 14 jours exclus par l'API) |
 | `/case <id>` | Affiche un cas du serveur |
 | `/modlog channel:<salon>` | Définit le salon de modlog |
 | `/msglog` | Journalise les messages supprimés/modifiés (voir ci-dessous) |
@@ -72,6 +72,12 @@ Désactivé par défaut, activable par serveur (`Gérer le serveur` requis) :
 
 Quand la fonctionnalité est activée **et** qu'un salon est choisi, le bot envoie dans ce salon un embed rouge pour chaque message supprimé et un embed jaune pour chaque message modifié (avant/après, avec lien vers le message).
 
+Limites de la journalisation :
+
+- Si le bot vient de redémarrer, un message peut être « partiel » (contenu absent du cache). Le bot le récupère alors via l'API avant de le journaliser.
+- Pour une modification : si le **nouveau** message ne peut pas être récupéré, la journalisation est ignorée (impossible de vérifier que le contenu a changé). Si seul l'**ancien** message est irrécupérable, le log est quand même envoyé avec `[Content unavailable]` comme contenu d'origine — rien n'est présenté comme original s'il ne l'est pas.
+- Le contenu est tronqué à 1024 caractères par champ d'embed et les syntaxes de mention (`@user`, `#salon`, `@role`) sont échappées pour éviter toute injection de mention dans le salon de log.
+
 ## Auto-modération
 
 Désactivée par défaut : activez-la avec `/automod toggle enabled:true`. Sous-commandes :
@@ -81,7 +87,7 @@ Désactivée par défaut : activez-la avec `/automod toggle enabled:true`. Sous-
 - `/automod spam [enabled] [max] [window] [action] [duration]` — anti-spam. Par défaut : **activé**, 5 messages max en 10 s → timeout de 10 min (`max` 2–20, `window` 1–300 s)
 - `/automod links [enabled] [action]` — supprime les messages contenant des liens. Par défaut : désactivé, action `delete`
 - `/automod mentions [enabled] [max] [action]` — sanctionne les messages trop nombreux en mentions. Par défaut : désactivé, max 10, action `delete` (`max` 2–50)
-- `/automod raid [enabled] [joins_per_min] [action]` — sanctionne les arrivées massives en moins d'une minute. Par défaut : désactivé, 10 arrivées/min, action `kick`
+- `/automod raid [enabled] [joins_per_min] [action]` — sanctionne les arrivées massives en moins d'une minute (fenêtre fixe de 60 s). Par défaut : désactivé, 10 arrivées/min, action `kick` (`joins_per_min` 1–100)
 
 Actions possibles : `delete`, `timeout`, `kick`, `ban`.
 
@@ -93,3 +99,10 @@ Notes :
 
 - SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`, `automod_events`.
 - Le rôle « Muted » est créé au premier `/mute` s'il n'existe pas ; ses overwrites sont réappliqués aux nouveaux salons.
+
+Limites du mute :
+
+- Le rôle « Muted » existant ne doit porter **aucune permission dangereuse** (*Administrator*, *Gérer les rôles*, *Gérer les surnoms*, *Expulser*, *Bannir*, *Mentionner @everyone*) : sinon le mute est refusé tant que ces permissions ne sont pas retirées.
+- Le rôle du bot doit être au-dessus du rôle `@everyone` dans la hiérarchie pour pouvoir créer le rôle « Muted ».
+- Le mute couvre les salons texte, vocal, scène, annonce, forum et média ; les fils de discussion sont verrouillés via le déni de *SendMessagesInThreads*.
+- Après application, le bot vérifie que l'overwrite refuse bien toutes les permissions requises ; en cas d'échec, le mute est considéré comme non appliqué.
