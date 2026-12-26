@@ -1,5 +1,4 @@
 import type { AppContext } from '../context.js';
-import type { CaseRow } from '../db/cases.js';
 import type { AutomodEventRow } from '../db/automodEvents.js';
 import { getRecentAutomodEvents } from '../db/automodEvents.js';
 import { pruneTimestamps } from './automod.js';
@@ -119,67 +118,50 @@ export class AutomodState {
   }
 
   /**
-   * Populates in-memory state from recent automod cases stored in the database.
-   * Only cases of automod types within the last BOOTSTRAP_LOOKBACK_MS are used.
-   * Returns true if any state was seeded.
+   * Populates in-memory state from persisted join events (kind = 'join',
+   * recorded exclusively on genuine GuildMemberAdd). Sanction events
+   * (kind = 'message') are never seeds for the anti-raid counter.
+   * Returns true if any join state was seeded.
    */
-  bootstrap(cases: readonly CaseRow[]): boolean {
+  bootstrapJoins(events: readonly AutomodEventRow[]): boolean {
     let seeded = false;
-    for (const c of cases) {
-      if (c.created_at < Date.now() - BOOTSTRAP_LOOKBACK_MS) continue;
-      if (isRaidCase(c.type)) {
-        seeded = true;
-        this.seedJoins(c.guild_id, c.created_at, JOIN_KEEP_MS);
-      }
+    const cutoff = Date.now() - BOOTSTRAP_LOOKBACK_MS;
+    for (const e of events) {
+      if (e.kind !== 'join') continue;
+      if (e.created_at < cutoff) continue;
+      seeded = true;
+      this.seedJoins(e.guild_id, e.created_at, JOIN_KEEP_MS);
     }
     return seeded;
   }
 }
 
-/* ── helpers ─────────────────────────────────────────────────────────────── */
-
-function isRaidCase(type: string): boolean {
-  return (
-    type === 'automod_ban' ||
-    type === 'automod_kick' ||
-    type === 'automod_timeout' ||
-    type === 'automod_delete'
-  );
-}
-
 /**
- * Bootstraps the given AutomodState with recent automod cases from the DB.
- * Logs errors but never throws so bot startup is not blocked.
+ * Bootstraps the given AutomodState from persisted automod_events rows.
+ * Anti-raid seeding uses only 'join' events (real GuildMemberAdd); anti-spam
+ * seeding uses 'message' events. Logs errors but never throws so bot startup
+ * is not blocked.
  */
 export function bootstrapAutomodState(state: AutomodState, ctx: AppContext, guildId: string): boolean {
   if (!ctx.db?.prepare) {
     return false;
   }
+  let raidSeeded = false;
   try {
-    const cases = ctx.db
-      .prepare('SELECT * FROM cases WHERE guild_id = ? AND type IN (?, ?, ?, ?) ORDER BY id DESC LIMIT 50')
-      .all(
-        guildId,
-        'automod_ban',
-        'automod_kick',
-        'automod_timeout',
-        'automod_delete',
-      ) as CaseRow[];
-    const raidSeeded = state.bootstrap(cases);
-
-    // Also bootstrap anti-spam from automod_events.
-    try {
-      const events = getRecentAutomodEvents(ctx, guildId);
-      if (events.length > 0) {
-        state.seedMessages(events);
-      }
-    } catch {
-      // automod_events table may be missing in older schemas; ignore.
-    }
-
-    return raidSeeded;
-  } catch (error) {
-    console.error('Failed to bootstrap automod state:', error);
-    return false;
+    // Anti-raid: only genuine join events may seed the raid window.
+    const joinEvents = getRecentAutomodEvents(ctx, guildId, 'join');
+    raidSeeded = state.bootstrapJoins(joinEvents);
+  } catch {
+    // automod_events table may be missing in older schemas; ignore.
   }
+  try {
+    // Anti-spam: message events seed per-user channel timestamps.
+    const messageEvents = getRecentAutomodEvents(ctx, guildId, 'message');
+    if (messageEvents.length > 0) {
+      state.seedMessages(messageEvents);
+    }
+  } catch {
+    // automod_events table may be missing in older schemas; ignore.
+  }
+  return raidSeeded;
 }

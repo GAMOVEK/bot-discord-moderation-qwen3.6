@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS automod_events (
   guild_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'message'
 );
 CREATE INDEX IF NOT EXISTS idx_automod_events_guild ON automod_events (guild_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_automod_events_guild_user ON automod_events (guild_id, user_id, created_at DESC);
@@ -158,6 +159,18 @@ function runMigrations(db: DB): number {
     }
     if (!cols.some((c) => c.name === 'message_log_channel_id')) {
       db.exec('ALTER TABLE guild_settings ADD COLUMN message_log_channel_id TEXT');
+    }
+  }
+
+  // Migration 4 → 5: add kind column to automod_events.
+  // 'message' = anti-spam message event; 'join' = real GuildMemberAdd event.
+  // Existing rows default to 'message', which keeps anti-spam bootstrap intact.
+  if (version < 5) {
+    const cols = db
+      .prepare('PRAGMA table_info(automod_events)')
+      .all() as { name: string }[];
+    if (cols.length > 0 && !cols.some((c) => c.name === 'kind')) {
+      db.exec("ALTER TABLE automod_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'");
     }
   }
 

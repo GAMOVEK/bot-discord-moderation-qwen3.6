@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 4', () => {
-  assert.equal(SCHEMA_VERSION, 4);
+test('SCHEMA_VERSION is 5', () => {
+  assert.equal(SCHEMA_VERSION, 5);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -461,7 +461,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 4);
+  assert.equal(applied, 5);
 
   // Verify automod_events table was created
   const tables = db
@@ -479,7 +479,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 4));
+  assert.ok(migrations.some(m => m.version === 5));
 
   db.close();
 });
@@ -511,7 +511,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 4);
+  assert.equal(applied, 5);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -558,9 +558,9 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
   `);
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
-  // Now ensureSchema should apply migrations 1→2, 2→3 and 3→4
+  // Now ensureSchema should apply migrations 1→2, 2→3, 3→4 and 4→5
   const applied = ensureSchema(db);
-  assert.equal(applied, 4);
+  assert.equal(applied, 5);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -584,7 +584,7 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
   db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 4);
+  assert.equal(applied, 5);
 
   // Verify message log columns were added
   const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
@@ -601,6 +601,41 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
 
   // Second run is a no-op
   assert.equal(ensureSchema(db), 0);
+
+  db.close();
+});
+
+test('runMigrations: 4→5 adds kind column to automod_events and backfills message (v4 DB)', () => {
+  const db = new Database(':memory:');
+  // Simulate a v4 automod_events table with existing rows (no kind column)
+  db.exec(`
+    CREATE TABLE automod_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (4, ?)').run(Date.now());
+  db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES ('g1', 'ch1', 'u1', ?)").run(Date.now());
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 5);
+
+  // Verify kind column was added
+  const cols = db.prepare('PRAGMA table_info(automod_events)').all() as { name: string }[];
+  assert.ok(cols.some(c => c.name === 'kind'));
+
+  // Existing row backfilled with the default 'message' (anti-spam bootstrap intact)
+  const row = db.prepare('SELECT kind FROM automod_events WHERE user_id = ?').get('u1') as { kind: string };
+  assert.equal(row.kind, 'message');
+
+  // New join events can be recorded with kind='join'
+  db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at, kind) VALUES ('g1', 'joins', 'u2', ?, 'join')").run(Date.now());
+  const join = db.prepare("SELECT kind FROM automod_events WHERE user_id = 'u2'").get() as { kind: string };
+  assert.equal(join.kind, 'join');
 
   db.close();
 });

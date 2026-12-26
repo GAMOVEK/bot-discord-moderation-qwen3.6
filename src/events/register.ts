@@ -151,6 +151,10 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
   client.on(Events.GuildMemberAdd, async (member) => {
     try {
       await postJoinLog(ctx, member.guild, member);
+      // Persist genuine GuildMemberAdd events (kind='join') so anti-raid can
+      // restore real joins after a restart. Sanction events use kind='message'
+      // and never seed the raid counter.
+      recordAutomodEvent(ctx, member.guild.id, 'joins', member.id, 'join');
       const settings = getSettings(ctx, member.guild.id);
       if (!settings.automodEnabled || !settings.antiRaid.enabled) return;
       const now = Date.now();

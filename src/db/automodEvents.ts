@@ -1,10 +1,14 @@
 import type { AppContext } from '../context.js';
 
+/** Event kind: 'message' = anti-spam message event, 'join' = real GuildMemberAdd. */
+export type AutomodEventKind = 'message' | 'join';
+
 export interface AutomodEventRow {
   guild_id: string;
   channel_id: string;
   user_id: string;
   created_at: number;
+  kind: AutomodEventKind;
 }
 
 /** Maximum age in milliseconds for automod event records (1 hour). */
@@ -14,27 +18,35 @@ const MAX_CASES_PER_GUILD = 500;
 /** Maximum number of inactive warnings to retain before pruning. */
 const MAX_INACTIVE_WARNINGS = 1000;
 
-/** Records a message event for anti-spam bootstrap resilience. */
-export function recordAutomodEvent(ctx: AppContext, guildId: string, channelId: string, userId: string): void {
+/** Records an automod event. kind defaults to 'message' (anti-spam); pass 'join'
+ *  only for genuine GuildMemberAdd events so they are not confused with sanctions. */
+export function recordAutomodEvent(
+  ctx: AppContext,
+  guildId: string,
+  channelId: string,
+  userId: string,
+  kind: AutomodEventKind = 'message',
+): void {
   ctx.db
-    .prepare('INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES (?, ?, ?, ?)')
-    .run(guildId, channelId, userId, Date.now());
+    .prepare('INSERT INTO automod_events (guild_id, channel_id, user_id, created_at, kind) VALUES (?, ?, ?, ?, ?)')
+    .run(guildId, channelId, userId, Date.now(), kind);
 }
 
 /**
- * Retrieves message events for a guild within the keep window for anti-spam
- * bootstrap. Returns rows with guild_id, channel_id, user_id, created_at.
+ * Retrieves recent automod events of the given kind for a guild, within the
+ * keep window, for bootstrap. Defaults to 'message' events (anti-spam).
  */
 export function getRecentAutomodEvents(
   ctx: AppContext,
   guildId: string,
+  kind: AutomodEventKind = 'message',
 ): AutomodEventRow[] {
   const cutoff = Date.now() - AUTOMOD_EVENT_KEEP_MS;
   return ctx.db
     .prepare(
-      'SELECT guild_id, channel_id, user_id, created_at FROM automod_events WHERE guild_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 2000',
+      'SELECT guild_id, channel_id, user_id, created_at, kind FROM automod_events WHERE guild_id = ? AND kind = ? AND created_at > ? ORDER BY created_at DESC LIMIT 2000',
     )
-    .all(guildId, cutoff) as AutomodEventRow[];
+    .all(guildId, kind, cutoff) as AutomodEventRow[];
 }
 
 /**

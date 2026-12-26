@@ -71,7 +71,14 @@ export async function postMessageDeleteLog(
   }
 }
 
-/** Posts a "message edited" embed to the message log. Only fires when content changed. Never throws. */
+/**
+ * Posts a "message edited" embed to the message log. Only fires when content actually changed. Never throws.
+ *
+ * Cache-recovery limits: when a message is partial, its `content` may be missing, so both messages are
+ * fetched from the API before comparing. If the new message cannot be recovered, we cannot verify that
+ * content changed, so we skip instead of logging unreliable data. If only the old message cannot be
+ * recovered, we still log, marking its content as unavailable rather than presenting anything as original.
+ */
 export async function postMessageEditLog(
   ctx: AppContext,
   guild: Guild,
@@ -79,11 +86,13 @@ export async function postMessageEditLog(
   newMessage: Message | PartialMessage,
 ): Promise<void> {
   try {
-    if (oldMessage.content === newMessage.content) return;
     const channel = await resolveMessageLogChannel(ctx, guild);
     if (!channel) return;
+    const fullNew = await fetchFullMessage(newMessage);
+    if (!fullNew) return;
     const fullOld = await fetchFullMessage(oldMessage);
-    const authorId = newMessage.author?.id ?? 'unknown';
+    if (fullOld && fullOld.content === fullNew.content) return;
+    const authorId = fullNew.author?.id ?? 'unknown';
     const embed = new EmbedBuilder()
       .setColor(0xfee75c)
       .setTitle('Message edited')
@@ -91,10 +100,10 @@ export async function postMessageEditLog(
         { name: 'Author', value: authorId === 'unknown' ? 'Unknown user' : `<@${authorId}>`, inline: true },
         { name: 'Channel', value: `<#${newMessage.channelId}>`, inline: true },
         { name: 'Before', value: escapeMentions(embedFieldValue(fullOld?.content, '[Content unavailable]')), inline: false },
-        { name: 'After', value: escapeMentions(embedFieldValue(newMessage.content, '[Content unavailable]')), inline: false },
+        { name: 'After', value: escapeMentions(embedFieldValue(fullNew.content, '[Content unavailable]')), inline: false },
       );
-    if (newMessage.url) {
-      embed.addFields({ name: 'Jump to message', value: `[Click here](${newMessage.url})`, inline: true });
+    if (fullNew.url) {
+      embed.addFields({ name: 'Jump to message', value: `[Click here](${fullNew.url})`, inline: true });
     }
     await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
   } catch (error) {

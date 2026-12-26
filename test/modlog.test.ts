@@ -873,3 +873,77 @@ test('postMessageEditLog: never throws on send failure', async () => {
   await postMessageEditLog(ctx, guild, createMockMessage({ content: 'a' }), createMockMessage({ content: 'b' }));
   assert.equal(guild._sentEmbeds.length, 0);
 });
+
+// ── postMessageEditLog: partial-message regression (T74) ───
+
+test('postMessageEditLog: partial newMessage is fetched and logged with recovered content and url', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const oldMessage = createMockMessage({ content: 'original text', channelId: 'chan3' });
+  const newMessage = createMockMessage({
+    partial: true,
+    content: null,
+    url: null,
+    fetch: async () =>
+      createMockMessage({
+        content: 'recovered edited text',
+        channelId: 'chan3',
+        author: { id: 'user5' },
+        url: 'https://discord.com/channels/g1/c3/msg9',
+      }),
+  });
+
+  await postMessageEditLog(ctx, guild, oldMessage, newMessage);
+
+  assert.equal(guild._sentEmbeds.length, 1, 'should send embed after recovering newMessage');
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const fields: Array<{ name: string; value: string }> = embed.fields;
+  assert.equal(fields.find(f => f.name === 'Before')?.value, 'original text');
+  assert.equal(fields.find(f => f.name === 'After')?.value, 'recovered edited text');
+  const jump = fields.find(f => f.name === 'Jump to message');
+  assert.ok(jump, 'should use url from the fetched message');
+  assert.ok(jump.value.includes('https://discord.com/channels/g1/c3/msg9'));
+});
+
+test('postMessageEditLog: skips when partial newMessage fetch fails', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const oldMessage = createMockMessage({ content: 'original text' });
+  const newMessage = createMockMessage({
+    partial: true,
+    content: null,
+    fetch: async () => { throw new Error('Unknown Message'); },
+  });
+
+  await postMessageEditLog(ctx, guild, oldMessage, newMessage);
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should skip when newMessage cannot be verified');
+});
+
+test('postMessageEditLog: still logs with placeholder when partial oldMessage fetch fails', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const oldMessage = createMockMessage({
+    partial: true,
+    content: null,
+    fetch: async () => { throw new Error('Unknown Message'); },
+  });
+  const newMessage = createMockMessage({ content: 'edited text' });
+
+  await postMessageEditLog(ctx, guild, oldMessage, newMessage);
+
+  assert.equal(guild._sentEmbeds.length, 1, 'should still log when only oldMessage is unrecoverable');
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const fields: Array<{ name: string; value: string }> = embed.fields;
+  assert.equal(fields.find(f => f.name === 'Before')?.value, '[Content unavailable]');
+  assert.equal(fields.find(f => f.name === 'After')?.value, 'edited text');
+});
