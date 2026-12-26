@@ -1,5 +1,5 @@
-CURRENT: DONE | next: none | last green: npm test (284) + npm run build (exit 0), tag v6
-- [x] T71 Fix: apply all T70 code review findings (#1 clear moderatorId, #2 bulkDelete age filter, #3 afterCase override, #5 ban dead code, #6 warn race, #7 mute setTimeout, #8 settings TTL cache, #9 cleanup interval stopped on shutdown) -- done when: `npm test` (284) + `npm run build` green, commit pushed with tag v6
+CURRENT: DONE | next: none | last green: npm test (284) + npm run build (exit 0), tag v7
+- [x] T71 Fix: apply all T70 code review findings (#1 clear moderatorId, #2 bulkDelete age filter, #3 afterCase override, #5 ban dead code, #6 warn race, #7 mute setTimeout, #8 settings TTL cache, #9 cleanup interval stopped on shutdown) -- done when: `npm test` (284) + `npm run build` green, commit pushed with tag v7
 - [x] T66 Research: security audit methodology (OWASP, Node.js security checklist) + record sources in NOTES -- done when: sources fetched and summarized in PLAN.md NOTES
 - [x] T67 Audit: full security review of src/ (35 files) following researched methodology -- done when: findings list written (severity + file:line)
 - [x] T68 Fix: resolve all audit findings + regression tests, `npm test` + `npm run build` green -- done when: tests+build green, commit pushed with tag v5
