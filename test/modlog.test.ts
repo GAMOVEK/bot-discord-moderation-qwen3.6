@@ -7,7 +7,13 @@ import {
   type GuildMember,
   type User,
 } from 'discord.js';
-import { postCaseLog, postJoinLog, postLeaveLog } from '../src/lib/modlog.js';
+import {
+  postCaseLog,
+  postJoinLog,
+  postLeaveLog,
+  postMessageDeleteLog,
+  postMessageEditLog,
+} from '../src/lib/modlog.js';
 import type { AppContext } from '../src/context.js';
 import type { DB } from '../src/db/index.js';
 
@@ -45,6 +51,7 @@ function createMockUser(overrides: Partial<User> = {}): User {
 interface MockGuildOptions {
   id?: string;
   modlogChannelId?: string;
+  messageLogChannelId?: string;
   channelSendError?: Error;
   channelNotSendable?: boolean;
 }
@@ -56,6 +63,17 @@ function createMockGuild(opts: MockGuildOptions = {}): Guild {
   if (opts.modlogChannelId) {
     channels.set(opts.modlogChannelId, {
       id: opts.modlogChannelId,
+      isSendable: () => !opts.channelNotSendable,
+      send: async ({ embeds }: { embeds: any[] }) => {
+        if (opts.channelSendError) throw opts.channelSendError;
+        sentEmbeds.push(embeds);
+      },
+    });
+  }
+
+  if (opts.messageLogChannelId) {
+    channels.set(opts.messageLogChannelId, {
+      id: opts.messageLogChannelId,
       isSendable: () => !opts.channelNotSendable,
       send: async ({ embeds }: { embeds: any[] }) => {
         if (opts.channelSendError) throw opts.channelSendError;
@@ -199,6 +217,17 @@ function createTrackingGuild(opts: MockGuildOptions = {}): Guild & { _sentEmbeds
     });
   }
 
+  if (opts.messageLogChannelId) {
+    channels.set(opts.messageLogChannelId, {
+      id: opts.messageLogChannelId,
+      isSendable: () => !opts.channelNotSendable,
+      send: async ({ embeds }: { embeds: any[] }) => {
+        if (opts.channelSendError) throw opts.channelSendError;
+        sentEmbeds.push(embeds);
+      },
+    });
+  }
+
   const guild = {
     id: opts.id ?? 'guild1',
     _sentEmbeds: sentEmbeds,
@@ -226,6 +255,7 @@ test('postCaseLog: sends embed when modlog channel configured', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -254,6 +284,7 @@ test('postCaseLog: embed contains user, moderator, and reason fields', async () 
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -287,6 +318,7 @@ test('postCaseLog: includes duration when present', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -316,6 +348,7 @@ test('postCaseLog: no Duration field when duration_s is null', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -362,6 +395,7 @@ test('postCaseLog: skips when channel not fetchable', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'nonexistent-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -388,6 +422,7 @@ test('postCaseLog: skips when channel is not sendable', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -409,6 +444,7 @@ test('postCaseLog: returns silently when case not found', async () => {
   const { db, settings } = setupMockDB();
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -435,6 +471,7 @@ test('postCaseLog: never throws on send failure', async () => {
   });
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -461,6 +498,7 @@ test('postJoinLog: sends embed when modlog channel configured', async () => {
   const { db, settings } = setupMockDB();
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -500,6 +538,7 @@ test('postJoinLog: never throws on send failure', async () => {
   const { db, settings } = setupMockDB();
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -526,6 +565,7 @@ test('postLeaveLog: sends embed when modlog channel configured', async () => {
   const { db, settings } = setupMockDB();
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -563,6 +603,7 @@ test('postLeaveLog: never throws on send failure', async () => {
   const { db, settings } = setupMockDB();
   settings.set('guild1', {
     guild_id: 'guild1', modlog_channel_id: 'modlog-ch',
+    message_log_enabled: 0, message_log_channel_id: null,
     automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
     anti_spam_window_s: 10, anti_spam_action: 'timeout',
     anti_spam_duration_s: 600, anti_links_enabled: 0,
@@ -580,5 +621,255 @@ test('postLeaveLog: never throws on send failure', async () => {
   const member = createMockMember({ guild });
 
   await postLeaveLog(ctx, guild, member);
+  assert.equal(guild._sentEmbeds.length, 0);
+});
+
+// ── Message log helpers ─────────────────────────────────────
+
+function createMockMessage(overrides: Record<string, any> = {}): any {
+  return {
+    partial: false,
+    id: 'msg1',
+    channelId: 'chan1',
+    content: 'hello world',
+    author: { id: 'user1', username: 'user1', bot: false },
+    url: null,
+    fetch: async () => {
+      throw new Error('not implemented');
+    },
+    ...overrides,
+  };
+}
+
+function setMessageLogSettings(
+  settings: Map<string, Record<string, any>>,
+  overrides: Partial<Record<string, any>> = {},
+): void {
+  settings.set('guild1', {
+    guild_id: 'guild1',
+    modlog_channel_id: null,
+    message_log_enabled: 1,
+    message_log_channel_id: 'msglog-ch',
+    automod_enabled: 0, anti_spam_enabled: 0, anti_spam_max: 5,
+    anti_spam_window_s: 10, anti_spam_action: 'timeout',
+    anti_spam_duration_s: 600, anti_links_enabled: 0,
+    anti_links_action: 'delete', anti_mentions_enabled: 0,
+    anti_mentions_max: 10, anti_mentions_action: 'delete',
+    anti_raid_enabled: 0, anti_raid_joins_per_min: 10,
+    anti_raid_action: 'kick',
+    ...overrides,
+  });
+}
+
+// ── postMessageDeleteLog ────────────────────────────────────
+
+test('postMessageDeleteLog: sends red embed with author, channel and content', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const message = createMockMessage({ author: { id: 'user42' }, content: 'bad words', channelId: 'chan7' });
+
+  await postMessageDeleteLog(ctx, guild, message);
+
+  assert.equal(guild._sentEmbeds.length, 1, 'should send exactly one embed');
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  assert.equal(embed.title, 'Message deleted');
+  assert.equal(embed.color, 0xed4245);
+  const fields: Array<{ name: string; value: string }> = embed.fields;
+  assert.equal(fields.find(f => f.name === 'Author')?.value, '<@user42>');
+  assert.equal(fields.find(f => f.name === 'Channel')?.value, '<#chan7>');
+  assert.equal(fields.find(f => f.name === 'Content')?.value, 'bad words');
+});
+
+test('postMessageDeleteLog: escapes mentions in content', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const message = createMockMessage({ content: 'hey <@123> and <#456> and <@&789>' });
+
+  await postMessageDeleteLog(ctx, guild, message);
+
+  assert.equal(guild._sentEmbeds.length, 1);
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const content = embed.fields.find((f: { name: string }) => f.name === 'Content').value;
+  assert.equal(content, 'hey [123] and [456] and [789]');
+});
+
+test('postMessageDeleteLog: fetches full message when partial', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const partial = {
+    partial: true,
+    channelId: 'chan1',
+    author: { id: 'user1' },
+    fetch: async () => createMockMessage({ partial: false, content: 'recovered content' }),
+  };
+
+  await postMessageDeleteLog(ctx, guild, partial);
+
+  assert.equal(guild._sentEmbeds.length, 1);
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const content = embed.fields.find((f: { name: string }) => f.name === 'Content').value;
+  assert.equal(content, 'recovered content');
+});
+
+test('postMessageDeleteLog: shows placeholder when partial fetch fails', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const partial = {
+    partial: true,
+    channelId: 'chan1',
+    author: { id: 'user1' },
+    fetch: async () => {
+      throw new Error('Unknown Message');
+    },
+  };
+
+  await postMessageDeleteLog(ctx, guild, partial);
+
+  assert.equal(guild._sentEmbeds.length, 1);
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const content = embed.fields.find((f: { name: string }) => f.name === 'Content').value;
+  assert.equal(content, '[Content unavailable]');
+});
+
+test('postMessageDeleteLog: skips when message log disabled', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings, { message_log_enabled: 0 });
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+
+  await postMessageDeleteLog(ctx, guild, createMockMessage());
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should not send when disabled');
+});
+
+test('postMessageDeleteLog: skips when no message log channel', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings, { message_log_channel_id: null });
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+
+  await postMessageDeleteLog(ctx, guild, createMockMessage());
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should not send when channel unset');
+});
+
+test('postMessageDeleteLog: never throws on send failure', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({
+    messageLogChannelId: 'msglog-ch',
+    channelSendError: new Error('Discord down'),
+  });
+
+  await postMessageDeleteLog(ctx, guild, createMockMessage());
+  assert.equal(guild._sentEmbeds.length, 0);
+});
+
+// ── postMessageEditLog ──────────────────────────────────────
+
+test('postMessageEditLog: sends yellow embed with before/after', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const oldMessage = createMockMessage({ content: 'original text', channelId: 'chan3' });
+  const newMessage = createMockMessage({ content: 'edited text', channelId: 'chan3', author: { id: 'user5' } });
+
+  await postMessageEditLog(ctx, guild, oldMessage, newMessage);
+
+  assert.equal(guild._sentEmbeds.length, 1, 'should send exactly one embed');
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  assert.equal(embed.title, 'Message edited');
+  assert.equal(embed.color, 0xfee75c);
+  const fields: Array<{ name: string; value: string }> = embed.fields;
+  assert.equal(fields.find(f => f.name === 'Author')?.value, '<@user5>');
+  assert.equal(fields.find(f => f.name === 'Channel')?.value, '<#chan3>');
+  assert.equal(fields.find(f => f.name === 'Before')?.value, 'original text');
+  assert.equal(fields.find(f => f.name === 'After')?.value, 'edited text');
+});
+
+test('postMessageEditLog: skips when content unchanged', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const message = createMockMessage({ content: 'same content' });
+
+  await postMessageEditLog(ctx, guild, message, createMockMessage({ content: 'same content' }));
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should not send when content unchanged');
+});
+
+test('postMessageEditLog: adds jump link when url present', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+  const oldMessage = createMockMessage({ content: 'before' });
+  const newMessage = createMockMessage({ content: 'after', url: 'https://discord.com/channels/g/c/m' });
+
+  await postMessageEditLog(ctx, guild, oldMessage, newMessage);
+
+  assert.equal(guild._sentEmbeds.length, 1);
+  const embed = guild._sentEmbeds[0][0].toJSON();
+  const jump = embed.fields.find((f: { name: string }) => f.name === 'Jump to message');
+  assert.ok(jump, 'should have jump field');
+  assert.ok(jump.value.includes('https://discord.com/channels/g/c/m'));
+});
+
+test('postMessageEditLog: skips when message log disabled', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings, { message_log_enabled: 0 });
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+
+  await postMessageEditLog(ctx, guild, createMockMessage({ content: 'a' }), createMockMessage({ content: 'b' }));
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should not send when disabled');
+});
+
+test('postMessageEditLog: skips when no message log channel', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings, { message_log_channel_id: null });
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({ messageLogChannelId: 'msglog-ch' });
+
+  await postMessageEditLog(ctx, guild, createMockMessage({ content: 'a' }), createMockMessage({ content: 'b' }));
+
+  assert.equal(guild._sentEmbeds.length, 0, 'should not send when channel unset');
+});
+
+test('postMessageEditLog: never throws on send failure', async () => {
+  const { db, settings } = setupMockDB();
+  setMessageLogSettings(settings);
+
+  const ctx = createMockAppContext(db);
+  const guild = createTrackingGuild({
+    messageLogChannelId: 'msglog-ch',
+    channelSendError: new Error('Discord down'),
+  });
+
+  await postMessageEditLog(ctx, guild, createMockMessage({ content: 'a' }), createMockMessage({ content: 'b' }));
   assert.equal(guild._sentEmbeds.length, 0);
 });

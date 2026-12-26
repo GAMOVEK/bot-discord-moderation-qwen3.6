@@ -1,4 +1,4 @@
-import { EmbedBuilder, type Guild, type GuildMember, type PartialGuildMember, type SendableChannels } from 'discord.js';
+import { EmbedBuilder, type Guild, type GuildMember, type Message, type PartialGuildMember, type PartialMessage, type SendableChannels } from 'discord.js';
 import type { AppContext } from '../context.js';
 import type { DB } from '../db/index.js';
 import { getCase } from '../db/cases.js';
@@ -18,6 +18,16 @@ function escapeMentions(text: string): string {
   return text.replace(/<@!?(\d+)>|<#(\d+)>|<@&(\d+)>/g, '[$1$2$3]');
 }
 
+/** Returns the full message, fetching it when partial. Null when a partial message cannot be fetched. */
+async function fetchFullMessage(message: Message | PartialMessage): Promise<Message | null> {
+  if (!message.partial) return message;
+  try {
+    return await message.fetch();
+  } catch {
+    return null;
+  }
+}
+
 /** Resolves the guild's configured mod log channel, or null when unset/unusable. */
 async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<SendableChannels | null> {
   const settings = getSettings(ctx, guild.id);
@@ -25,6 +35,71 @@ async function resolveModlogChannel(ctx: AppContext, guild: Guild): Promise<Send
   const channel = await guild.channels.fetch(settings.modlogChannelId).catch(() => null);
   if (!channel || !channel.isSendable()) return null;
   return channel;
+}
+
+/** Resolves the guild's configured message log channel, or null when unset/disabled/unusable. */
+async function resolveMessageLogChannel(ctx: AppContext, guild: Guild): Promise<SendableChannels | null> {
+  const settings = getSettings(ctx, guild.id);
+  if (!settings.messageLogEnabled || !settings.messageLogChannelId) return null;
+  const channel = await guild.channels.fetch(settings.messageLogChannelId).catch(() => null);
+  if (!channel || !channel.isSendable()) return null;
+  return channel;
+}
+
+/** Posts a "message deleted" embed to the message log. Never throws. */
+export async function postMessageDeleteLog(
+  ctx: AppContext,
+  guild: Guild,
+  message: Message | PartialMessage,
+): Promise<void> {
+  try {
+    const channel = await resolveMessageLogChannel(ctx, guild);
+    if (!channel) return;
+    const full = await fetchFullMessage(message);
+    const authorId = full?.author?.id ?? message.author?.id ?? 'unknown';
+    const embed = new EmbedBuilder()
+      .setColor(0xed4245)
+      .setTitle('Message deleted')
+      .addFields(
+        { name: 'Author', value: authorId === 'unknown' ? 'Unknown user' : `<@${authorId}>`, inline: true },
+        { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
+        { name: 'Content', value: escapeMentions(embedFieldValue(full?.content, '[Content unavailable]')), inline: false },
+      );
+    await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
+  } catch (error) {
+    console.error(`modlog message-delete log failed in guild ${guild.id}:`, error);
+  }
+}
+
+/** Posts a "message edited" embed to the message log. Only fires when content changed. Never throws. */
+export async function postMessageEditLog(
+  ctx: AppContext,
+  guild: Guild,
+  oldMessage: Message | PartialMessage,
+  newMessage: Message | PartialMessage,
+): Promise<void> {
+  try {
+    if (oldMessage.content === newMessage.content) return;
+    const channel = await resolveMessageLogChannel(ctx, guild);
+    if (!channel) return;
+    const fullOld = await fetchFullMessage(oldMessage);
+    const authorId = newMessage.author?.id ?? 'unknown';
+    const embed = new EmbedBuilder()
+      .setColor(0xfee75c)
+      .setTitle('Message edited')
+      .addFields(
+        { name: 'Author', value: authorId === 'unknown' ? 'Unknown user' : `<@${authorId}>`, inline: true },
+        { name: 'Channel', value: `<#${newMessage.channelId}>`, inline: true },
+        { name: 'Before', value: escapeMentions(embedFieldValue(fullOld?.content, '[Content unavailable]')), inline: false },
+        { name: 'After', value: escapeMentions(embedFieldValue(newMessage.content, '[Content unavailable]')), inline: false },
+      );
+    if (newMessage.url) {
+      embed.addFields({ name: 'Jump to message', value: `[Click here](${newMessage.url})`, inline: true });
+    }
+    await retryWithBackoff(async () => channel.send({ embeds: [embed] }));
+  } catch (error) {
+    console.error(`modlog message-edit log failed in guild ${guild.id}:`, error);
+  }
 }
 
 /** Posts a case embed to the mod log. Never throws: logging failures must not break moderation. Retries Discord API errors with backoff. */

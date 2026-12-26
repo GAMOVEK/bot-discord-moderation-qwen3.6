@@ -31,6 +31,8 @@ export interface AntiRaidSettings {
 export interface GuildSettings {
   guildId: string;
   modlogChannelId: string | null;
+  messageLogEnabled: boolean;
+  messageLogChannelId: string | null;
   automodEnabled: boolean;
   antiSpam: AntiSpamSettings;
   antiLinks: AntiLinksSettings;
@@ -40,6 +42,8 @@ export interface GuildSettings {
 
 export type SettingsPatch = {
   modlogChannelId?: string | null;
+  messageLogEnabled?: boolean;
+  messageLogChannelId?: string | null;
   automodEnabled?: boolean;
   antiSpam?: Partial<AntiSpamSettings>;
   antiLinks?: Partial<AntiLinksSettings>;
@@ -50,6 +54,8 @@ export type SettingsPatch = {
 interface SettingsRow {
   guild_id: string;
   modlog_channel_id: string | null;
+  message_log_enabled: number;
+  message_log_channel_id: string | null;
   automod_enabled: number;
   anti_spam_enabled: number;
   anti_spam_max: number;
@@ -103,6 +109,8 @@ function rowToSettings(row: SettingsRow): GuildSettings {
   return {
     guildId: row.guild_id,
     modlogChannelId: row.modlog_channel_id,
+    messageLogEnabled: row.message_log_enabled === 1,
+    messageLogChannelId: row.message_log_channel_id,
     automodEnabled: row.automod_enabled === 1,
     antiSpam: {
       enabled: row.anti_spam_enabled === 1,
@@ -136,6 +144,8 @@ export function getSettings(ctx: AppContext, guildId: string): GuildSettings {
 /** Whitelist of updatable columns to prevent SQL injection from dynamic queries. */
 const UPDATE_COLUMNS: ReadonlySet<string> = new Set([
   'modlog_channel_id',
+  'message_log_enabled',
+  'message_log_channel_id',
   'automod_enabled',
   'anti_spam_enabled',
   'anti_spam_max',
@@ -166,6 +176,8 @@ export function updateSettings(
   };
 
   if (patch.modlogChannelId !== undefined) push('modlog_channel_id', patch.modlogChannelId);
+  if (patch.messageLogEnabled !== undefined) push('message_log_enabled', patch.messageLogEnabled ? 1 : 0);
+  if (patch.messageLogChannelId !== undefined) push('message_log_channel_id', patch.messageLogChannelId);
   if (patch.automodEnabled !== undefined) push('automod_enabled', patch.automodEnabled ? 1 : 0);
 
   if (patch.antiSpam) {

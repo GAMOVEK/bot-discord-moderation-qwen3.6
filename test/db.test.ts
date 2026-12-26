@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 3', () => {
-  assert.equal(SCHEMA_VERSION, 3);
+test('SCHEMA_VERSION is 4', () => {
+  assert.equal(SCHEMA_VERSION, 4);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -461,7 +461,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 3);
+  assert.equal(applied, 4);
 
   // Verify automod_events table was created
   const tables = db
@@ -479,7 +479,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 3));
+  assert.ok(migrations.some(m => m.version === 4));
 
   db.close();
 });
@@ -511,7 +511,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 3);
+  assert.equal(applied, 4);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -558,13 +558,49 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
   `);
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
-  // Now ensureSchema should apply migrations 1→2 and 2→3
+  // Now ensureSchema should apply migrations 1→2, 2→3 and 3→4
   const applied = ensureSchema(db);
-  assert.equal(applied, 3);
+  assert.equal(applied, 4);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
   assert.ok(cols.some(c => c.name === 'channel_id'));
+
+  db.close();
+});
+
+test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', () => {
+  const db = new Database(':memory:');
+  // Simulate a v3 guild_settings table without the message log columns
+  db.exec(`
+    CREATE TABLE guild_settings (
+      guild_id TEXT PRIMARY KEY,
+      modlog_channel_id TEXT,
+      automod_enabled INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (3, ?)').run(Date.now());
+  db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 4);
+
+  // Verify message log columns were added
+  const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
+  const colNames = cols.map(c => c.name);
+  assert.ok(colNames.includes('message_log_enabled'));
+  assert.ok(colNames.includes('message_log_channel_id'));
+
+  // Existing rows get the defaults
+  const row = db
+    .prepare("SELECT message_log_enabled, message_log_channel_id FROM guild_settings WHERE guild_id = 'g1'")
+    .get() as { message_log_enabled: number; message_log_channel_id: string | null };
+  assert.equal(row.message_log_enabled, 0);
+  assert.equal(row.message_log_channel_id, null);
+
+  // Second run is a no-op
+  assert.equal(ensureSchema(db), 0);
 
   db.close();
 });

@@ -15,6 +15,8 @@ function createTestCtx() {
     CREATE TABLE guild_settings (
       guild_id TEXT PRIMARY KEY,
       modlog_channel_id TEXT,
+      message_log_enabled INTEGER NOT NULL DEFAULT 0,
+      message_log_channel_id TEXT,
       automod_enabled INTEGER NOT NULL DEFAULT 0,
       anti_spam_enabled INTEGER NOT NULL DEFAULT 0,
       anti_spam_max INTEGER NOT NULL DEFAULT 5,
@@ -55,6 +57,8 @@ test('getSettings: returns defaults for a new guild', () => {
   const settings = getSettings(ctx, 'g1');
   assert.equal(settings.guildId, 'g1');
   assert.equal(settings.modlogChannelId, null);
+  assert.equal(settings.messageLogEnabled, false);
+  assert.equal(settings.messageLogChannelId, null);
   assert.equal(settings.automodEnabled, false);
   assert.equal(settings.antiSpam.enabled, false);
   assert.equal(settings.antiSpam.max, 5);
@@ -84,6 +88,38 @@ test('updateSettings: set modlog channel', () => {
   updateSettings(ctx, 'g1', { modlogChannelId: 'ch123' });
   const settings = getSettings(ctx, 'g1');
   assert.equal(settings?.modlogChannelId, 'ch123');
+});
+
+test('updateSettings: set message log channel', () => {
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { messageLogChannelId: 'chlog' });
+  const settings = getSettings(ctx, 'g1');
+  assert.equal(settings?.messageLogChannelId, 'chlog');
+  // Other fields untouched
+  assert.equal(settings?.messageLogEnabled, false);
+});
+
+test('updateSettings: enable message log toggle', () => {
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { messageLogEnabled: true });
+  const settings = getSettings(ctx, 'g1');
+  assert.equal(settings?.messageLogEnabled, true);
+  assert.equal(settings?.messageLogChannelId, null);
+});
+
+test('updateSettings: message log roundtrip keeps both fields', () => {
+  const ctx = createTestCtx();
+  ensureRow(ctx, 'g1');
+  updateSettings(ctx, 'g1', { messageLogEnabled: true, messageLogChannelId: 'chlog' });
+  const settings = getSettings(ctx, 'g1');
+  assert.equal(settings?.messageLogEnabled, true);
+  assert.equal(settings?.messageLogChannelId, 'chlog');
+  // Clear channel to null
+  const updated = updateSettings(ctx, 'g1', { messageLogChannelId: null });
+  assert.equal(updated?.messageLogEnabled, true);
+  assert.equal(updated?.messageLogChannelId, null);
 });
 
 test('updateSettings: enable automod', () => {

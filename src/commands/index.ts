@@ -7,6 +7,7 @@ import { createClearCommand } from './moderation/clear.js';
 import { createClearWarningsCommand } from './moderation/clearwarnings.js';
 import { createKickCommand } from './moderation/kick.js';
 import { createModlogCommand } from './moderation/modlog.js';
+import { createMsglogCommand } from './moderation/msglog.js';
 import { createMuteCommand } from './moderation/mute.js';
 import { createTimeoutCommand } from './moderation/timeout.js';
 import { createUnmuteCommand } from './moderation/unmute.js';
@@ -28,6 +29,7 @@ export function createCommands(ctx: AppContext): SlashCommand[] {
     createClearCommand(ctx),
     createCaseCommand(ctx),
     createModlogCommand(ctx),
+    createMsglogCommand(ctx),
     createAutoModCommand(ctx),
   ];
 }

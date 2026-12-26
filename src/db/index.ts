@@ -4,12 +4,14 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
   guild_id TEXT PRIMARY KEY,
   modlog_channel_id TEXT,
+  message_log_enabled INTEGER NOT NULL DEFAULT 0,
+  message_log_channel_id TEXT,
   automod_enabled INTEGER NOT NULL DEFAULT 0,
   anti_spam_enabled INTEGER NOT NULL DEFAULT 0,
   anti_spam_max INTEGER NOT NULL DEFAULT 5,
@@ -143,6 +145,19 @@ function runMigrations(db: DB): number {
         CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
       `);
       db.pragma('foreign_keys = ON');
+    }
+  }
+
+  // Migration 3 → 4: add message log columns to guild_settings.
+  if (version < 4) {
+    const cols = db
+      .prepare('PRAGMA table_info(guild_settings)')
+      .all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'message_log_enabled')) {
+      db.exec('ALTER TABLE guild_settings ADD COLUMN message_log_enabled INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!cols.some((c) => c.name === 'message_log_channel_id')) {
+      db.exec('ALTER TABLE guild_settings ADD COLUMN message_log_channel_id TEXT');
     }
   }
 

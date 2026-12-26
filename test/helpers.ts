@@ -201,6 +201,8 @@ export function mockDbWithCases(db: DB): { cases: { type: string; userId: string
       guild_id: guildId,
       guildId,
       modlog_channel_id: null,
+      message_log_enabled: 0,
+      message_log_channel_id: null,
       automod_enabled: 1,
       anti_spam_enabled: 1,
       anti_spam_max: 5,

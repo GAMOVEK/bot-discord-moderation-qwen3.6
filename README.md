@@ -58,9 +58,19 @@ Les slash commands sont enregistrées **globalement** au démarrage : la premiè
 | `/clear <amount> [user] [contains]` | Purge les messages (max 1000, limite API : 100 par lot) |
 | `/case <id>` | Affiche un cas du serveur |
 | `/modlog channel:<salon>` | Définit le salon de modlog |
+| `/msglog` | Journalise les messages supprimés/modifiés (voir ci-dessous) |
 | `/automod` | Configure l'auto-modération (voir ci-dessous) |
 
 Chaque action manuelle crée un **cas** (id incrémental par serveur) et est envoyée dans le salon de modlog configuré via `/modlog`.
+
+## Journal des messages supprimés/modifiés
+
+Désactivé par défaut, activable par serveur (`Gérer le serveur` requis) :
+
+- `/msglog channel:<salon>` — choisit le salon qui reçoit les journaux
+- `/msglog toggle enabled:<bool>` — active ou désactive la journalisation
+
+Quand la fonctionnalité est activée **et** qu'un salon est choisi, le bot envoie dans ce salon un embed rouge pour chaque message supprimé et un embed jaune pour chaque message modifié (avant/après, avec lien vers le message).
 
 ## Auto-modération
 

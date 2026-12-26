@@ -13,7 +13,7 @@ import {
 import { AutomodState, bootstrapAutomodState } from '../lib/automodState.js';
 import { applyAutomodAction } from '../lib/enforce.js';
 import { applyMuteOverwriteToChannel } from '../lib/mute.js';
-import { postJoinLog, postLeaveLog } from '../lib/modlog.js';
+import { postJoinLog, postLeaveLog, postMessageDeleteLog, postMessageEditLog } from '../lib/modlog.js';
 import { recordAutomodEvent } from '../db/automodEvents.js';
 import { cleanupOldData } from '../db/automodEvents.js';
 
@@ -124,6 +124,27 @@ export function registerEvents(client: Client, ctx: AppContext): void {
       }
     } catch (error) {
       console.error(`Automod message handling failed for message ${message.id}:`, error);
+    }
+  });
+
+  client.on(Events.MessageDelete, async (message) => {
+    try {
+      if (!message.guild || message.author?.bot) return;
+      // Automod deletes are already logged as cases; skip the duplicate.
+      if (state.isDuplicateMessage(message.id, Date.now())) return;
+      await postMessageDeleteLog(ctx, message.guild, message);
+    } catch (error) {
+      console.error(`MessageDelete logging failed for message ${message.id}:`, error);
+    }
+  });
+
+  client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
+    try {
+      if (!newMessage.guild || newMessage.author?.bot) return;
+      if (oldMessage.content === newMessage.content) return;
+      await postMessageEditLog(ctx, newMessage.guild, oldMessage, newMessage);
+    } catch (error) {
+      console.error(`MessageUpdate logging failed for message ${newMessage.id}:`, error);
     }
   });
 
