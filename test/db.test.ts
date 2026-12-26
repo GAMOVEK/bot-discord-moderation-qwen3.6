@@ -265,27 +265,62 @@ test('pruneOldCases removes dependent warnings without FK errors', () => {
   assert.equal(warnings.n, 1);
 });
 
-test('pruneOldCases regression: cases with active warnings are never pruned', () => {
+test('pruneOldCases regression: protected old cases survive while unprotected ones are pruned', () => {
   const ctx = createTestCtx();
   ensureSchema(ctx.db);
 
   const insertWarning = ctx.db.prepare(
     'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 1)',
   );
-  for (let i = 0; i < 5; i++) {
-    const caseId = createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' });
-    insertWarning.run('g1', 'u1', caseId, Date.now());
+  // 7 cases, limit 5 → 2 must go. The two OLDEST are protected by active
+  // warnings, so the NOT IN exclusion must select the oldest UNPROTECTED
+  // cases instead. A test that stays under the limit would return 0 without
+  // ever exercising the exclusion.
+  const ids: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    ids.push(createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' }));
   }
+  insertWarning.run('g1', 'u1', ids[0], Date.now());
+  insertWarning.run('g1', 'u2', ids[1], Date.now());
 
-  // Every case is protected by an active warning: even a generous max
-  // removes nothing, and no active warning is lost.
-  assert.equal(pruneOldCases(ctx, 'g1', 10), 0);
-  const cases = ctx.db.prepare('SELECT COUNT(*) AS n FROM cases').get() as { n: number };
-  assert.equal(cases.n, 5);
+  const removed = pruneOldCases(ctx, 'g1', 5);
+  assert.equal(removed, 2);
+
+  const remainingCaseIds = (
+    ctx.db
+      .prepare('SELECT id FROM cases WHERE guild_id = ? ORDER BY id')
+      .all('g1') as { id: number }[]
+  ).map((r) => r.id);
+  // ids[0], ids[1] protected; ids[2], ids[3] are the oldest unprotected.
+  assert.deepEqual(remainingCaseIds, [ids[0], ids[1], ids[4], ids[5], ids[6]]);
+
   const activeWarnings = ctx.db
     .prepare('SELECT COUNT(*) AS n FROM warnings WHERE active = 1')
     .get() as { n: number };
-  assert.equal(activeWarnings.n, 5);
+  assert.equal(activeWarnings.n, 2);
+});
+
+test('pruneOldCases regression: all-protected guild keeps everything even past the limit', () => {
+  const ctx = createTestCtx();
+  ensureSchema(ctx.db);
+
+  const insertWarning = ctx.db.prepare(
+    'INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 1)',
+  );
+  const ids: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    ids.push(createCase(ctx, { guildId: 'g1', type: 'warn', userId: 'u1', moderatorId: 'mod1' }));
+  }
+  for (const caseId of ids) insertWarning.run('g1', 'u1', caseId, Date.now());
+
+  // Limit exceeded (3 > 1) but every case is protected: nothing is removed.
+  assert.equal(pruneOldCases(ctx, 'g1', 1), 0);
+  const cases = ctx.db.prepare('SELECT COUNT(*) AS n FROM cases').get() as { n: number };
+  assert.equal(cases.n, 3);
+  const activeWarnings = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM warnings WHERE active = 1')
+    .get() as { n: number };
+  assert.equal(activeWarnings.n, 3);
 });
 
 test('cleanupOldData counts pruned cases and warnings per guild', () => {

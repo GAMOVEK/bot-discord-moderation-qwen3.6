@@ -2,32 +2,28 @@ import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db/index.js';
 import { registerEvents } from './events/register.js';
+import { createFatalShutdown } from './shutdown.js';
 
 const config = loadConfig();
 const db = openDatabase(config.databasePath);
 
-let shuttingDown = false;
-
-// Unhandled rejections are non-fatal: log and keep serving.
-process.on('unhandledRejection', (reason) => {
-  console.error('Unhandled promise rejection:', reason);
+// Unhandled rejections and uncaught exceptions both leave the process in an
+// undefined state, so both are fatal: log, close the database so WAL data is
+// flushed, then exit non-zero for the supervisor to restart. The factory in
+// shutdown.ts guards against double shutdown and bounds cleanup with a
+// watchdog timeout.
+const fatalShutdown = createFatalShutdown({
+  closeDb: () => {
+    db.db.close();
+  },
 });
 
-// Uncaught exceptions leave the process in an undefined state: log, close the
-// database so WAL data is flushed, then exit for the supervisor to restart.
+process.on('unhandledRejection', (reason) => {
+  void fatalShutdown('Unhandled promise rejection', reason);
+});
+
 process.on('uncaughtException', (error) => {
-  if (shuttingDown) {
-    console.error('Uncaught exception during shutdown, exiting immediately:', error);
-    process.exit(1);
-  }
-  shuttingDown = true;
-  console.error('Uncaught exception:', error);
-  try {
-    db.db.close();
-  } catch (closeError) {
-    console.error('Failed to close database during shutdown:', closeError);
-  }
-  process.exit(1);
+  void fatalShutdown('Uncaught exception', error);
 });
 
 const client = new Client({

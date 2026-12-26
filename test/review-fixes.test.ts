@@ -48,18 +48,21 @@ test('register.ts is the only module calling recordAutomodEvent', () => {
 
 // ── Review fix 3: graceful shutdown on fatal process errors ──────────
 
-test('index.ts uncaughtException handler closes DB and exits', () => {
+test('index.ts routes both fatal handlers through the shared shutdown factory', () => {
   const source = readSource('../src/index.ts');
   assert.ok(source.includes("process.on('uncaughtException'"), 'must register uncaughtException handler');
-  assert.ok(source.includes('shuttingDown'), 'must guard against re-entrant shutdown');
-  assert.ok(source.includes('db.db.close()'), 'must close the database to flush WAL');
-  assert.ok(source.includes('process.exit(1)'), 'must exit after logging and cleanup');
-});
-
-test('index.ts unhandledRejection handler logs without killing the process', () => {
-  const source = readSource('../src/index.ts');
+  assert.ok(source.includes("process.on('unhandledRejection'"), 'must register unhandledRejection handler');
+  assert.ok(source.includes('createFatalShutdown('), 'both handlers must share the shutdown factory');
   assert.ok(
-    source.includes("process.on('unhandledRejection'"),
-    'must register unhandledRejection handler',
+    /closeDb:\s*\(\)\s*=>\s*\{\s*db\.db\.close\(\);\s*\}/.test(source),
+    'shutdown must close the database to flush WAL',
   );
+
+  const shutdownSource = readSource('../src/shutdown.ts');
+  assert.ok(shutdownSource.includes('shuttingDown'), 'factory must guard against re-entrant shutdown');
+  assert.ok(
+    shutdownSource.includes('exit = (code: number) => process.exit(code)') && shutdownSource.includes('exit(1)'),
+    'factory must exit with code 1 (via injectable exit defaulting to process.exit) after cleanup',
+  );
+  assert.ok(shutdownSource.includes('unref()'), 'factory must bound shutdown with a watchdog timeout');
 });
