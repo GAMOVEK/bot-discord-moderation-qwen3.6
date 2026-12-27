@@ -7,6 +7,7 @@ import {
   type PermissionOverwriteOptions,
   type Role,
 } from 'discord.js';
+import type { DB } from '../db/index.js';
 
 /**
  * Minimal duck-typed shape for a permission container. Discord.js exposes
@@ -47,6 +48,21 @@ export const MUTE_CHANNEL_TYPES: readonly number[] = [
  * Permissions that must never be granted to a role used for muting:
  * an existing 'Muted' role carrying any of them would escalate rather
  * than restrict, so it is refused instead of reused.
+ *
+ * Justifications:
+ * - Administrator, ManageGuild: full control over the guild.
+ * - ManageRoles, ManageChannels, ManageWebhooks: can grant/remove roles,
+ *   delete channels or act through webhooks, bypassing the mute.
+ * - ManageMessages: can delete any message, including moderation records.
+ * - ManageNicknames: can impersonate members via nicknames.
+ * - BanMembers, KickMembers, ModerateMembers: sanction powers over others;
+ *   ModerateMembers specifically allows timing members out, the very
+ *   moderation action this role exists to receive from.
+ * - PrioritySpeaker: can speak over server-mutes in Stage channels,
+ *   defeating the voice half of the mute.
+ * - ManageThreads: can create/manage threads inside muted channels,
+ *   an escape path around the thread send restrictions.
+ * - MentionEveryone: mass-pings everyone, unrelated to muting.
  */
 const DANGEROUS_ROLE_PERMISSIONS: readonly bigint[] = [
   PermissionFlagsBits.Administrator,
@@ -58,6 +74,9 @@ const DANGEROUS_ROLE_PERMISSIONS: readonly bigint[] = [
   PermissionFlagsBits.ManageNicknames,
   PermissionFlagsBits.BanMembers,
   PermissionFlagsBits.KickMembers,
+  PermissionFlagsBits.ModerateMembers,
+  PermissionFlagsBits.PrioritySpeaker,
+  PermissionFlagsBits.ManageThreads,
   PermissionFlagsBits.MentionEveryone,
 ];
 
@@ -78,20 +97,32 @@ const REQUIRED_MUTE_DENIES: readonly bigint[] = [
 
 /**
  * Verifies the stored overwrite actually denies the required permissions.
- * Skipped silently when the cache entry is not yet available (API lag).
+ * Strict contract: a missing or unverifiable cache entry is a FAILURE, never
+ * a silent pass — an unverified overwrite must not be reported as a working
+ * mute.
  */
 export function verifyMuteOverwrite(
   cache: { get(id: string): { deny: PermissionCheck } | undefined },
   roleId: string,
+  context?: string,
 ): void {
+  const where = context ? ` on channel ${context}` : '';
   const entry = cache.get(roleId);
-  if (!entry) return;
+  if (!entry) {
+    throw new Error(
+      `Mute overwrite for role ${roleId}${where} could not be verified: no cache entry. Refusing to consider the member muted.`,
+    );
+  }
   const deny = entry.deny as unknown as PermissionCheck | undefined;
-  if (!deny || typeof deny.has !== 'function') return;
+  if (!deny || typeof deny.has !== 'function') {
+    throw new Error(
+      `Mute overwrite for role ${roleId}${where} could not be verified: deny permissions unavailable. Refusing to consider the member muted.`,
+    );
+  }
   const missing = REQUIRED_MUTE_DENIES.filter((flag) => !deny.has(flag));
   if (missing.length > 0) {
     throw new Error(
-      `Mute overwrite for role ${roleId} does not deny ${missing.length} required permission(s); refusing to consider the member muted.`,
+      `Mute overwrite for role ${roleId}${where} does not deny ${missing.length} required permission(s); refusing to consider the member muted.`,
     );
   }
 }
@@ -143,7 +174,101 @@ async function applyBatch<T>(
   }
 }
 
-export async function applyMute(guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
+/**
+ * Pre-mute state of the Muted role's overwrite on a channel, persisted in
+ * mute_overwrite_snapshots so unmute can restore exactly the bits the mute
+ * system changed, even across process restarts. allow/deny are decimal
+ * string bitfields; '0'/'0' means no overwrite existed before the mute.
+ */
+interface OverwriteSnapshot {
+  allow: string;
+  deny: string;
+}
+
+function parseSnapshot(json: string): OverwriteSnapshot {
+  const parsed = JSON.parse(json) as Partial<OverwriteSnapshot>;
+  return { allow: parsed.allow ?? '0', deny: parsed.deny ?? '0' };
+}
+
+/**
+ * Persists the current overwrite state per channel before the mute is
+ * applied. INSERT OR IGNORE keeps the earliest snapshot: when several
+ * members are muted at once they share one pre-mute state, and a retry of a
+ * partially failed mute must not overwrite the original snapshot.
+ */
+function snapshotOverwrites(
+  db: DB,
+  guild: Guild,
+  roleId: string,
+  channels: readonly NonThreadGuildBasedChannel[],
+): void {
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO mute_overwrite_snapshots (guild_id, channel_id, overwrite_json) VALUES (?, ?, ?)',
+  );
+  for (const ch of channels) {
+    const entry = ch.permissionOverwrites.cache.get(roleId);
+    const snapshot: OverwriteSnapshot = {
+      allow: entry ? entry.allow.bitfield.toString() : '0',
+      deny: entry ? entry.deny.bitfield.toString() : '0',
+    };
+    insert.run(guild.id, ch.id, JSON.stringify(snapshot));
+  }
+}
+
+/**
+ * Restores only the five permission bits the mute system controls to their
+ * pre-mute values. Bits set by a moderator for other permissions are left
+ * untouched; if nothing remains afterwards the overwrite is deleted.
+ * A missing snapshot (e.g. a mute applied before migration 6) falls back to
+ * the legacy blanket delete.
+ */
+async function restoreChannelOverwrite(
+  ch: NonThreadGuildBasedChannel,
+  roleId: string,
+  snapshot: OverwriteSnapshot | null,
+  reason: string | null | undefined,
+): Promise<void> {
+  const overwrites = ch.permissionOverwrites;
+  const entry = overwrites.cache.get(roleId);
+  if (!entry) return;
+  if (!snapshot) {
+    await overwrites.delete(roleId, reason ?? undefined);
+    return;
+  }
+  const preAllow = BigInt(snapshot.allow);
+  const preDeny = BigInt(snapshot.deny);
+  const bits = PermissionFlagsBits as unknown as Record<string, bigint>;
+  const options: PermissionOverwriteOptions = {};
+  let mask = 0n;
+  for (const name of Object.keys(MUTE_OVERWRITE)) {
+    const bit = bits[name];
+    if (bit === undefined) continue;
+    mask |= bit;
+    // The keys come from MUTE_OVERWRITE, so they are valid PermissionStrings.
+    const key = name as keyof PermissionOverwriteOptions;
+    if ((preAllow & bit) !== 0n) {
+      options[key] = true;
+    } else if ((preDeny & bit) !== 0n) {
+      options[key] = false;
+    } else {
+      options[key] = null;
+    }
+  }
+  const restAllow = entry.allow.bitfield & ~mask;
+  const restDeny = entry.deny.bitfield & ~mask;
+  // Compare the full restored result, not just the non-mask remainder: a
+  // snapshot that denied e.g. Speak before the mute must survive the
+  // restore instead of having the whole overwrite deleted.
+  const resultAllow = restAllow | (preAllow & mask);
+  const resultDeny = restDeny | (preDeny & mask);
+  if (resultAllow === 0n && resultDeny === 0n) {
+    await overwrites.delete(roleId, reason ?? undefined);
+  } else {
+    await overwrites.edit(roleId, options, { reason: reason ?? undefined });
+  }
+}
+
+export async function applyMute(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
   const role = await ensureMutedRole(guild);
   if (!member.roles.cache.has(role.id)) {
     await member.roles.add(role, reason ?? undefined);
@@ -152,31 +277,64 @@ export async function applyMute(guild: Guild, member: GuildMember, reason: strin
   const channels = Array.from(guild.channels.cache.values())
     .filter((ch) => types.has(ch.type))
     .filter((ch): ch is NonThreadGuildBasedChannel => 'permissionOverwrites' in ch);
+  snapshotOverwrites(db, guild, role.id, channels);
+  const failures: string[] = [];
   await applyBatch(channels, async (ch) => {
-    const overwrites = ch.permissionOverwrites;
-    if (overwrites.cache.has(role.id)) {
-      await overwrites.edit(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
-    } else {
-      await overwrites.create(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
+    const label = ch.name ?? ch.id;
+    try {
+      const overwrites = ch.permissionOverwrites;
+      if (overwrites.cache.has(role.id)) {
+        await overwrites.edit(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
+      } else {
+        await overwrites.create(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
+      }
+      verifyMuteOverwrite(overwrites.cache, role.id, label);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Mute overwrite failed on channel ${label}: ${message}`);
+      failures.push(`${label}: ${message}`);
     }
-    verifyMuteOverwrite(overwrites.cache, role.id);
   });
+  if (failures.length > 0) {
+    throw new Error(
+      `Mute was not fully applied: ${failures.length} channel(s) failed verification or update: ${failures.join('; ')}`,
+    );
+  }
 }
 
-export async function removeMute(guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
+export async function removeMute(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
   const role = findMutedRole(guild);
   if (!role) return;
   if (member.roles.cache.has(role.id)) {
     await member.roles.remove(role, reason ?? undefined);
   }
+  const selectSnapshot = db.prepare(
+    'SELECT overwrite_json FROM mute_overwrite_snapshots WHERE guild_id = ? AND channel_id = ?',
+  );
   const channels = Array.from(guild.channels.cache.values())
     .filter((ch): ch is NonThreadGuildBasedChannel => {
       if (!('permissionOverwrites' in ch)) return false;
       return ch.permissionOverwrites.cache.has(role.id);
     });
+  // Snapshot rows are deliberately kept after unmute: they equal the
+  // restored (pre-mute) state, so a later re-mute reuses them via INSERT OR
+  // IGNORE and concurrent mutes of other members stay consistent.
   await applyBatch(channels, async (ch) => {
-    await ch.permissionOverwrites.delete(role.id, reason ?? undefined);
+    const row = selectSnapshot.get(guild.id, ch.id) as { overwrite_json: string } | undefined;
+    const snapshot = row ? parseSnapshot(row.overwrite_json) : null;
+    await restoreChannelOverwrite(ch, role.id, snapshot, reason);
   });
+  // Orphan cleanup: drop snapshot rows whose channel no longer exists.
+  const liveChannelIds = new Set(guild.channels.cache.keys());
+  const rows = db
+    .prepare('SELECT channel_id FROM mute_overwrite_snapshots WHERE guild_id = ?')
+    .all(guild.id) as { channel_id: string }[];
+  const deleteRow = db.prepare('DELETE FROM mute_overwrite_snapshots WHERE guild_id = ? AND channel_id = ?');
+  for (const row of rows) {
+    if (!liveChannelIds.has(row.channel_id)) {
+      deleteRow.run(guild.id, row.channel_id);
+    }
+  }
 }
 
 /**
@@ -195,4 +353,6 @@ export async function applyMuteOverwriteToChannel(channel: NonThreadGuildBasedCh
   } else {
     await overwrites.create(role.id, MUTE_OVERWRITE, { reason });
   }
+  const label = channel.name ?? channel.id;
+  verifyMuteOverwrite(overwrites.cache, role.id, label);
 }

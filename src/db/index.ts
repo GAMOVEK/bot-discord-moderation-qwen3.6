@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS automod_events (
 );
 CREATE INDEX IF NOT EXISTS idx_automod_events_guild ON automod_events (guild_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_automod_events_guild_user ON automod_events (guild_id, user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mute_overwrite_snapshots (
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  overwrite_json TEXT NOT NULL,
+  PRIMARY KEY (guild_id, channel_id)
+);
 
 CREATE TABLE IF NOT EXISTS migrations (
   version INTEGER PRIMARY KEY,
@@ -172,6 +179,20 @@ function runMigrations(db: DB): number {
     if (cols.length > 0 && !cols.some((c) => c.name === 'kind')) {
       db.exec("ALTER TABLE automod_events ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'");
     }
+  }
+
+  if (version < 6) {
+    // v5→v6: mute overwrite snapshot table (T78).
+    // SCHEMA already creates it via CREATE TABLE IF NOT EXISTS, so this
+    // step exists to bump the recorded version on pre-existing databases.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS mute_overwrite_snapshots (
+        guild_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        overwrite_json TEXT NOT NULL,
+        PRIMARY KEY (guild_id, channel_id)
+      );
+    `);
   }
 
   // Record the final schema version (INSERT OR IGNORE handles idempotency).

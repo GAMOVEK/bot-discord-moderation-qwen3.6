@@ -19,7 +19,7 @@ export function createMuteCommand(ctx: AppContext): SlashCommand {
       return runModerationAction(interaction, ctx, ['ManageRoles'], {
         type: 'mute',
         async run(guild, member, reason) {
-          await applyMute(guild, member, reason);
+          await applyMute(ctx.db, guild, member, reason);
           return `Muted ${member.displayName}.`;
         },
       });

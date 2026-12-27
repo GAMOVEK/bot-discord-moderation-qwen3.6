@@ -19,7 +19,7 @@ export function createUnmuteCommand(ctx: AppContext): SlashCommand {
       return runModerationAction(interaction, ctx, ['ManageRoles'], {
         type: 'unmute',
         async run(guild, member, reason) {
-          await removeMute(guild, member, reason);
+          await removeMute(ctx.db, guild, member, reason);
           return `Unmuted ${member.displayName}.`;
         },
       });

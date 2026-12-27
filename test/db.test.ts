@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 5', () => {
-  assert.equal(SCHEMA_VERSION, 5);
+test('SCHEMA_VERSION is 6', () => {
+  assert.equal(SCHEMA_VERSION, 6);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -56,6 +56,7 @@ test('ensureSchema creates all tables', () => {
   assert.ok(tableNames.includes('warnings'));
   assert.ok(tableNames.includes('automod_events'));
   assert.ok(tableNames.includes('migrations'));
+  assert.ok(tableNames.includes('mute_overwrite_snapshots'));
 });
 
 test('ensureSchema sets migration version', () => {
@@ -461,7 +462,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 5);
+  assert.equal(applied, 6);
 
   // Verify automod_events table was created
   const tables = db
@@ -479,7 +480,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 5));
+  assert.ok(migrations.some(m => m.version === 6));
 
   db.close();
 });
@@ -511,7 +512,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 5);
+  assert.equal(applied, 6);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -558,9 +559,9 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
   `);
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
-  // Now ensureSchema should apply migrations 1→2, 2→3, 3→4 and 4→5
+  // Now ensureSchema should apply migrations 1→2, 2→3, 3→4, 4→5 and 5→6
   const applied = ensureSchema(db);
-  assert.equal(applied, 5);
+  assert.equal(applied, 6);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -584,7 +585,7 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
   db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 5);
+  assert.equal(applied, 6);
 
   // Verify message log columns were added
   const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
@@ -622,7 +623,7 @@ test('runMigrations: 4→5 adds kind column to automod_events and backfills mess
   db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES ('g1', 'ch1', 'u1', ?)").run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 5);
+  assert.equal(applied, 6);
 
   // Verify kind column was added
   const cols = db.prepare('PRAGMA table_info(automod_events)').all() as { name: string }[];
@@ -636,6 +637,49 @@ test('runMigrations: 4→5 adds kind column to automod_events and backfills mess
   db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at, kind) VALUES ('g1', 'joins', 'u2', ?, 'join')").run(Date.now());
   const join = db.prepare("SELECT kind FROM automod_events WHERE user_id = 'u2'").get() as { kind: string };
   assert.equal(join.kind, 'join');
+
+  db.close();
+});
+
+test('runMigrations: 5→6 creates mute_overwrite_snapshots (v5 DB)', () => {
+  const db = new Database(':memory:');
+  // Simulate a deployed v5 database: no mute_overwrite_snapshots table.
+  db.exec(`
+    CREATE TABLE guild_settings (
+      guild_id TEXT PRIMARY KEY,
+      modlog_channel_id TEXT,
+      automod_enabled INTEGER NOT NULL DEFAULT 0,
+      message_log_enabled INTEGER NOT NULL DEFAULT 0,
+      message_log_channel_id TEXT
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (5, ?)').run(Date.now());
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 6);
+
+  // Verify the snapshot table was created with the expected columns
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mute_overwrite_snapshots'")
+    .all() as { name: string }[];
+  assert.equal(tables.length, 1);
+
+  const cols = db.prepare('PRAGMA table_info(mute_overwrite_snapshots)').all() as { name: string }[];
+  const colNames = cols.map(c => c.name);
+  assert.ok(colNames.includes('guild_id'));
+  assert.ok(colNames.includes('channel_id'));
+  assert.ok(colNames.includes('overwrite_json'));
+
+  // Composite primary key: one snapshot per (guild, channel)
+  db.prepare("INSERT INTO mute_overwrite_snapshots (guild_id, channel_id, overwrite_json) VALUES ('g1', 'ch1', '{}')").run();
+  db.prepare("INSERT INTO mute_overwrite_snapshots (guild_id, channel_id, overwrite_json) VALUES ('g1', 'ch2', '{}')").run();
+  assert.throws(() =>
+    db.prepare("INSERT INTO mute_overwrite_snapshots (guild_id, channel_id, overwrite_json) VALUES ('g1', 'ch1', '{}')").run()
+  );
+
+  // Second run is a no-op
+  assert.equal(ensureSchema(db), 0);
 
   db.close();
 });
