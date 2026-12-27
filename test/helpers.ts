@@ -25,13 +25,18 @@ const mockChannel = {
 
 // ── Role / Guild helpers ───────────────────────────────────────
 
+// Benign permissions mock: `has()` returns false for every flag so roles
+// default to "safe" in checkRolePermissions. Explicit overrides (including
+// null) still win via the spread below.
+const SAFE_PERMISSIONS = { has: () => false };
+
 export function makeRole(overrides: Partial<Role> = {}): Role {
   const isBotRole = overrides.name === 'Bot';
   const pos = (overrides.position as number) ?? (isBotRole ? 2 : 1);
   return {
     name: overrides.name ?? 'Default',
     id: overrides.id ?? 'role1',
-    permissions: overrides.permissions ?? null,
+    permissions: overrides.permissions ?? SAFE_PERMISSIONS,
     position: pos,
     ...(overrides as object),
     comparePositionTo: (other: { position: number }) => pos - (other.position ?? 0),

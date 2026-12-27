@@ -98,11 +98,17 @@ Notes :
 
 ## Données
 
-- SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`, `automod_events`.
+- SQLite dans `data/modbot.db` (créé automatiquement) : `cases`, `warnings`, `guild_settings`, `automod_events`, `mute_overwrite_snapshots`, `muted_members`.
 - Le rôle « Muted » est créé au premier `/mute` s'il n'existe pas ; ses overwrites sont réappliqués aux nouveaux salons.
+- Chaque `/mute` enregistre les overwrites d'origine d'un canal dans `mute_overwrite_snapshots` (avant application) ; `/unmute` restaure ces snapshots une fois le **dernier** membre muted démuté (suivi via `muted_members`).
+- Un membre déjà muted est détecté via `muted_members` : le bot ne re-mute pas aveuglément et n'écrase pas un snapshot existant.
 
 Limites du mute :
 
+- Le mute est **sûr pour les membres multiples** : plusieurs `/mute` sur le même serveur suivent chacun leur snapshot ; les overwrites ne sont restaurés qu'après le démutage du dernier membre muted.
+- La vérification des permissions du rôle « Muted » est **fail-closed** : si les permissions ne peuvent pas être lues (rôle introuvable, API en erreur), le mute est refusé plutôt que toléré.
+- En cas d'échec **partiel** (certains salons appliqués, d'autres non), le bot **restaure les snapshots** des salons déjà modifiés pour éviter un état incohérent.
+- Avant d'appliquer un overwrite sur un salon créé (`channelCreate`), le bot **snapshot** les permissions existantes du salon pour que le `/unmute` ultérieur puisse restaurer l'état d'origine.
 - Le rôle « Muted » existant ne doit porter **aucune permission dangereuse** (*Administrator*, *Gérer les rôles*, *Gérer les surnoms*, *Expulser*, *Bannir*, *Mentionner @everyone*) : sinon le mute est refusé tant que ces permissions ne sont pas retirées.
 - Le rôle du bot doit être au-dessus du rôle `@everyone` dans la hiérarchie pour pouvoir créer le rôle « Muted ».
 - Le mute couvre les salons texte, vocal, scène, annonce, forum et média ; les fils de discussion sont verrouillés via le déni de *SendMessagesInThreads*.

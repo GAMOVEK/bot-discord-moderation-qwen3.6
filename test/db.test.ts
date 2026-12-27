@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 6', () => {
-  assert.equal(SCHEMA_VERSION, 6);
+test('SCHEMA_VERSION is 7', () => {
+  assert.equal(SCHEMA_VERSION, 7);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -57,6 +57,7 @@ test('ensureSchema creates all tables', () => {
   assert.ok(tableNames.includes('automod_events'));
   assert.ok(tableNames.includes('migrations'));
   assert.ok(tableNames.includes('mute_overwrite_snapshots'));
+  assert.ok(tableNames.includes('muted_members'));
 });
 
 test('ensureSchema sets migration version', () => {
@@ -462,7 +463,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify automod_events table was created
   const tables = db
@@ -480,7 +481,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 6));
+  assert.ok(migrations.some(m => m.version === 7));
 
   db.close();
 });
@@ -512,7 +513,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -561,7 +562,7 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
 
   // Now ensureSchema should apply migrations 1→2, 2→3, 3→4, 4→5 and 5→6
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -585,7 +586,7 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
   db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify message log columns were added
   const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
@@ -623,7 +624,7 @@ test('runMigrations: 4→5 adds kind column to automod_events and backfills mess
   db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES ('g1', 'ch1', 'u1', ?)").run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify kind column was added
   const cols = db.prepare('PRAGMA table_info(automod_events)').all() as { name: string }[];
@@ -657,7 +658,7 @@ test('runMigrations: 5→6 creates mute_overwrite_snapshots (v5 DB)', () => {
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (5, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 6);
+  assert.equal(applied, 7);
 
   // Verify the snapshot table was created with the expected columns
   const tables = db

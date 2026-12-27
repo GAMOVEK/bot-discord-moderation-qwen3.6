@@ -49,18 +49,18 @@ function makeRole(overrides: Partial<Role> = {}): Role {
   return {
     name: overrides.name ?? 'Default',
     id: overrides.id ?? 'role1',
-    permissions: overrides.permissions ?? null,
+    permissions: overrides.permissions ?? makePermissions([]),
     position: pos,
     ...(overrides as object),
     comparePositionTo: (other: { position: number }) => pos - (other.position ?? 0),
   } as Role;
 }
 
-/** In-memory DB with only the T78 snapshot table, matching migration 6. */
+/** In-memory DB with the snapshot and muted-member tables, matching migration 7. */
 function makeTestDb(): Database.Database {
   const db = new Database(':memory:');
   db.exec(
-    'CREATE TABLE mute_overwrite_snapshots (guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, overwrite_json TEXT NOT NULL, PRIMARY KEY (guild_id, channel_id))',
+    'CREATE TABLE mute_overwrite_snapshots (guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, overwrite_json TEXT NOT NULL, PRIMARY KEY (guild_id, channel_id)); CREATE TABLE muted_members (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_at INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id));',
   );
   return db;
 }
@@ -194,7 +194,7 @@ function makeGuild(
   } as unknown as Guild;
 }
 
-function makeMember(roleIds: string[] = []) {
+function makeMember(roleIds: string[] = [], id?: string) {
   const added: string[] = [];
   const removed: string[] = [];
   const ids = new Set(roleIds);
@@ -202,6 +202,7 @@ function makeMember(roleIds: string[] = []) {
     added,
     removed,
     member: {
+      id,
       roles: {
         cache: { has: (id: string) => ids.has(id) },
         add: async (role: { id: string }) => {
@@ -277,9 +278,9 @@ test('ensureMutedRole: accepts preexisting Muted role with benign permissions', 
 
 // ── hasDangerousPermissions ───────────────────────────────────
 
-test('hasDangerousPermissions: false when permissions are null', () => {
+test('hasDangerousPermissions: true when permissions are null (fail-closed)', () => {
   const role = makeRole({ permissions: null });
-  assert.equal(hasDangerousPermissions(role), false);
+  assert.equal(hasDangerousPermissions(role), true);
 });
 
 test('hasDangerousPermissions: true for Administrator', () => {
@@ -528,6 +529,32 @@ test('applyMute: keeps the earliest snapshot on re-mute (INSERT OR IGNORE)', asy
   assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '42', deny: '99' });
 });
 
+test('applyMute: rolls back already-applied channels when a later channel fails', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const goodOw = makeOverwritesMock('muted-id');
+  // Pre-existing moderator overwrite on the good channel: only Speak denied.
+  goodOw.set('muted-id', 0n, PermissionFlagsBits.Speak);
+  const goodCh = makeChannel(ChannelType.GuildText, goodOw, 'good-ch');
+  const badOw = {
+    cache: { has: () => false, get: () => undefined },
+    create: async () => {},
+    edit: async () => {},
+  };
+  const badCh = { id: 'bad-ch', name: 'bad', type: ChannelType.GuildText, permissionOverwrites: badOw };
+  const guild = makeGuild({ roles: [mutedRole], channels: [goodCh as never, badCh as never] });
+  const { member, removed } = makeMember([], 'user-x');
+  await assert.rejects(() => applyMute(db, guild, member, null), /rolled back/);
+  // The good channel is restored to its exact pre-mute state (Speak denied,
+  // not blindly deleted), proving rollback uses the captured priors.
+  assert.deepEqual(goodOw.get('muted-id'), { allow: 0n, deny: PermissionFlagsBits.Speak });
+  assert.deepEqual(getSnapshot(db, 'guild1', 'good-ch'), { allow: '0', deny: PermissionFlagsBits.Speak.toString() });
+  // Role removed from the member and the muted_members row cleaned up.
+  assert.ok(removed.includes('muted-id'));
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM muted_members').get() as { n: number }).n;
+  assert.equal(count, 0);
+});
+
 test('removeMute: removes role and deletes overwrites when no snapshot exists', async () => {
   const db = makeTestDb();
   const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
@@ -626,27 +653,56 @@ test('removeMute: orphan cleanup does not touch other guilds rows', async () => 
   assert.notEqual(getSnapshot(db, 'guild2', 'ghost-channel'), undefined);
 });
 
+test('applyMute/removeMute: overwrites stay until the last muted member is unmuted', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  const alice = makeMember([], 'user-alice');
+  const bob = makeMember([], 'user-bob');
+  await applyMute(db, guild, alice.member, 'spam');
+  await applyMute(db, guild, bob.member, 'spam');
+  const tracked = (db.prepare('SELECT COUNT(*) AS n FROM muted_members').get() as { n: number }).n;
+  assert.equal(tracked, 2);
+  // Unmuting Alice must NOT restore the overwrites: Bob is still muted.
+  await removeMute(db, guild, alice.member, null);
+  assert.ok(alice.removed.includes('muted-id'));
+  const afterAlice = ow.get('muted-id');
+  assert.ok(afterAlice);
+  for (const bit of Object.values(MUTE_BITS)) {
+    assert.equal(afterAlice.deny & bit, bit);
+  }
+  // Unmuting Bob (last muted member) restores the pre-mute state.
+  await removeMute(db, guild, bob.member, null);
+  assert.ok(bob.removed.includes('muted-id'));
+  assert.equal(ow.get('muted-id'), undefined);
+});
+
 // ── applyMuteOverwriteToChannel ───────────────────────────────
 
 test('applyMuteOverwriteToChannel: creates and verifies overwrite on new channel', async () => {
+  const db = makeTestDb();
   const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
   const ow = makeOverwritesMock('muted-id');
   const guild = makeGuild({ roles: [mutedRole] });
   const channel = { type: ChannelType.GuildText, guild, name: 'new-channel', permissionOverwrites: ow };
-  await applyMuteOverwriteToChannel(channel as never);
+  await applyMuteOverwriteToChannel(db, channel as never);
   assert.deepEqual(ow.calls, [{ op: 'create', id: 'muted-id' }]);
 });
 
 test('applyMuteOverwriteToChannel: skips non-mutable channel types', async () => {
+  const db = makeTestDb();
   const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
   const ow = makeOverwritesMock('muted-id');
   const guild = makeGuild({ roles: [mutedRole] });
   const channel = { type: ChannelType.GuildCategory, guild, name: 'cat', permissionOverwrites: ow };
-  await applyMuteOverwriteToChannel(channel as never);
+  await applyMuteOverwriteToChannel(db, channel as never);
   assert.deepEqual(ow.calls, []);
 });
 
 test('applyMuteOverwriteToChannel: throws when verification fails', async () => {
+  const db = makeTestDb();
   const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
   const ow = {
     cache: { has: () => false, get: () => undefined },
@@ -656,7 +712,40 @@ test('applyMuteOverwriteToChannel: throws when verification fails', async () => 
   const guild = makeGuild({ roles: [mutedRole] });
   const channel = { type: ChannelType.GuildText, guild, name: 'ghost', permissionOverwrites: ow };
   await assert.rejects(
-    () => applyMuteOverwriteToChannel(channel as never),
+    () => applyMuteOverwriteToChannel(db, channel as never),
     /on channel ghost.*could not be verified: no cache entry/,
   );
+});
+
+test('applyMuteOverwriteToChannel: snapshots the pre-existing overwrite before enforcing', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  // A moderator-set overwrite already exists on this channel.
+  ow.set('muted-id', 0n, PermissionFlagsBits.Speak);
+  const guild = makeGuild({ roles: [mutedRole] });
+  const channel = { ...makeChannel(ChannelType.GuildText, ow), guild };
+  await applyMuteOverwriteToChannel(db, channel as never);
+  // The pre-existing state is captured, not lost.
+  assert.deepEqual(getSnapshot(db, 'guild1', channel.id), {
+    allow: '0',
+    deny: PermissionFlagsBits.Speak.toString(),
+  });
+  // The mute overwrite was still applied on top of it.
+  const state = ow.get('muted-id');
+  assert.ok(state);
+  for (const bit of Object.values(MUTE_BITS)) {
+    assert.equal(state.deny & bit, bit);
+  }
+});
+
+test('applyMuteOverwriteToChannel: keeps the earliest snapshot (INSERT OR IGNORE)', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const guild = makeGuild({ roles: [mutedRole] });
+  const channel = { ...makeChannel(ChannelType.GuildText, ow), guild };
+  insertSnapshot(db, 'guild1', channel.id, '7', '8');
+  await applyMuteOverwriteToChannel(db, channel as never);
+  assert.deepEqual(getSnapshot(db, 'guild1', channel.id), { allow: '7', deny: '8' });
 });

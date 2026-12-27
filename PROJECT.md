@@ -43,4 +43,4 @@ npm 12.2.3
 no
 
 ## Baseline
-Fresh project: no prior build/tests. First `npm install` + `npm run build` + `npm test` establish the baseline.
+Green baseline (verified 2026-12-27): `npm run build` clean, `npm test` 332/332 passing, `npm audit` 0 vulnerabilities.

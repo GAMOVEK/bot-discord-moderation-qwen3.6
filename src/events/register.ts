@@ -181,7 +181,7 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
 
   client.on(Events.ChannelCreate, async (channel) => {
     try {
-      await applyMuteOverwriteToChannel(channel);
+      await applyMuteOverwriteToChannel(ctx.db, channel);
     } catch (error) {
       console.error(`Mute overwrite on new channel ${channel.id} failed:`, error);
     }

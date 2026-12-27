@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS mute_overwrite_snapshots (
   channel_id TEXT NOT NULL,
   overwrite_json TEXT NOT NULL,
   PRIMARY KEY (guild_id, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS muted_members (
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  muted_at INTEGER NOT NULL,
+  PRIMARY KEY (guild_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS migrations (
@@ -191,6 +198,20 @@ function runMigrations(db: DB): number {
         channel_id TEXT NOT NULL,
         overwrite_json TEXT NOT NULL,
         PRIMARY KEY (guild_id, channel_id)
+      );
+    `);
+  }
+
+  if (version < 7) {
+    // v6→v7: muted_members tracking table.
+    // Records every member currently holding the Muted role so removeMute
+    // only restores channel overwrites once the last muted member is unmuted.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS muted_members (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        muted_at INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id)
       );
     `);
   }
