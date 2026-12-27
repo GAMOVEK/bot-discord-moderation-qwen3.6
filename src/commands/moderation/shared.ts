@@ -97,7 +97,13 @@ export async function runModerationAction(
     }
   } catch (error) {
     console.error(`moderation action "${action.type}" failed:`, error);
-    const content = 'The moderation action failed. Check my permissions and role hierarchy.';
+    // Surface the real failure reason (e.g. mute rollback state) so the
+    // moderator can act on it; fall back to the generic hint when the error
+    // carries no usable message. Truncated to stay under Discord's 2000-char limit.
+    const detail = error instanceof Error ? error.message.trim() : '';
+    const content = detail
+      ? `The moderation action failed: ${detail.slice(0, 1900)}`
+      : 'The moderation action failed. Check my permissions and role hierarchy.';
     if (interaction.replied || interaction.deferred) {
       await interaction.followUp({ content, ephemeral: true });
     } else {

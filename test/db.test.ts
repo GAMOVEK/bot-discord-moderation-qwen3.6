@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 7', () => {
-  assert.equal(SCHEMA_VERSION, 7);
+test('SCHEMA_VERSION is 8', () => {
+  assert.equal(SCHEMA_VERSION, 8);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -58,6 +58,10 @@ test('ensureSchema creates all tables', () => {
   assert.ok(tableNames.includes('migrations'));
   assert.ok(tableNames.includes('mute_overwrite_snapshots'));
   assert.ok(tableNames.includes('muted_members'));
+
+  // Fresh schema includes the status column (V12 Defect D / T86)
+  const cols = ctx.db.prepare('PRAGMA table_info(muted_members)').all() as { name: string }[];
+  assert.ok(cols.some((c) => c.name === 'status'));
 });
 
 test('ensureSchema sets migration version', () => {
@@ -463,7 +467,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify automod_events table was created
   const tables = db
@@ -481,7 +485,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 7));
+  assert.ok(migrations.some(m => m.version === 8));
 
   db.close();
 });
@@ -513,7 +517,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -562,7 +566,7 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
 
   // Now ensureSchema should apply migrations 1→2, 2→3, 3→4, 4→5 and 5→6
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -586,7 +590,7 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
   db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify message log columns were added
   const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
@@ -624,7 +628,7 @@ test('runMigrations: 4→5 adds kind column to automod_events and backfills mess
   db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES ('g1', 'ch1', 'u1', ?)").run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify kind column was added
   const cols = db.prepare('PRAGMA table_info(automod_events)').all() as { name: string }[];
@@ -658,7 +662,7 @@ test('runMigrations: 5→6 creates mute_overwrite_snapshots (v5 DB)', () => {
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (5, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 7);
+  assert.equal(applied, 8);
 
   // Verify the snapshot table was created with the expected columns
   const tables = db
@@ -678,6 +682,43 @@ test('runMigrations: 5→6 creates mute_overwrite_snapshots (v5 DB)', () => {
   assert.throws(() =>
     db.prepare("INSERT INTO mute_overwrite_snapshots (guild_id, channel_id, overwrite_json) VALUES ('g1', 'ch1', '{}')").run()
   );
+
+  // Second run is a no-op
+  assert.equal(ensureSchema(db), 0);
+
+  db.close();
+});
+
+test('runMigrations: 7→8 adds status column to muted_members (v7 DB)', () => {
+  const db = new Database(':memory:');
+  // Simulate a deployed v7 database: muted_members without the status column.
+  db.exec(`
+    CREATE TABLE muted_members (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      muted_at INTEGER NOT NULL,
+      PRIMARY KEY (guild_id, user_id)
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (7, ?)').run(Date.now());
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at) VALUES ('g1', 'u1', 100)").run();
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 8);
+
+  const cols = db.prepare('PRAGMA table_info(muted_members)').all() as { name: string }[];
+  const colNames = cols.map((c) => c.name);
+  assert.ok(colNames.includes('status'));
+
+  // Pre-v8 rows keep their data; status defaults to NULL (known-muted).
+  const row = db.prepare("SELECT status FROM muted_members WHERE user_id = 'u1'").get() as { status: string | null };
+  assert.equal(row.status, null);
+
+  // New rows can carry an explicit status.
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u2', 200, 'active')").run();
+  const row2 = db.prepare("SELECT status FROM muted_members WHERE user_id = 'u2'").get() as { status: string };
+  assert.equal(row2.status, 'active');
 
   // Second run is a no-op
   assert.equal(ensureSchema(db), 0);

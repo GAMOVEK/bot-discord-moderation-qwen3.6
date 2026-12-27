@@ -12,7 +12,8 @@ import {
 } from '../lib/automod.js';
 import { AutomodState, bootstrapAutomodState } from '../lib/automodState.js';
 import { applyAutomodAction } from '../lib/enforce.js';
-import { applyMuteOverwriteToChannel } from '../lib/mute.js';
+import { applyMuteOverwriteToChannel, cleanupMutedMemberOnLeave } from '../lib/mute.js';
+import { reconcileGuildMutedMembers } from '../lib/muteReconcile.js';
 import { postJoinLog, postLeaveLog, postMessageDeleteLog, postMessageEditLog } from '../lib/modlog.js';
 import { recordAutomodEvent } from '../db/automodEvents.js';
 import { cleanupOldData } from '../db/automodEvents.js';
@@ -40,6 +41,22 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
     // Seed automod state from recent DB cases (anti-raid restart resilience).
     for (const guild of readyClient.guilds.cache.values()) {
       bootstrapAutomodState(state, ctx, guild.id);
+    }
+
+    // Startup reconciliation (V12 Defect A): sync muted_members with the
+    // members who actually hold the Muted role, per guild.
+    for (const guild of readyClient.guilds.cache.values()) {
+      try {
+        const result = await reconcileGuildMutedMembers(ctx.db, guild);
+        if (result.added > 0 || result.removed > 0) {
+          console.log(`Muted reconcile guild ${guild.id}: +${result.added} tracked, -${result.removed} stale.`);
+        }
+        for (const warning of result.warnings) {
+          console.warn(`Muted reconcile guild ${guild.id}: ${warning}`);
+        }
+      } catch (error) {
+        console.error(`Muted reconcile failed for guild ${guild.id}:`, error);
+      }
     }
   });
 
@@ -176,6 +193,13 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
       await postLeaveLog(ctx, member.guild, member);
     } catch (error) {
       console.error(`GuildMemberRemove handling failed for member ${member.id}:`, error);
+    }
+    try {
+      // V12 Defect B: drop the mute-tracking row so a departed member can
+      // never keep the guild's Muted channel overwrites alive.
+      await cleanupMutedMemberOnLeave(ctx.db, member.guild, member.id);
+    } catch (error) {
+      console.error(`GuildMemberRemove mute cleanup failed for member ${member.id}:`, error);
     }
   });
 

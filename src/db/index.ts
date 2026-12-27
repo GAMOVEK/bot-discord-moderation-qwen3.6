@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS muted_members (
   guild_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   muted_at INTEGER NOT NULL,
+  status TEXT,
   PRIMARY KEY (guild_id, user_id)
 );
 
@@ -214,6 +215,17 @@ function runMigrations(db: DB): number {
         PRIMARY KEY (guild_id, user_id)
       );
     `);
+  }
+
+  if (version < 8) {
+    // v7→v8: status column on muted_members (V12 Defect D).
+    // NULL = known-muted (backward compatible with pre-v8 rows);
+    // 'active' = mute applied / in flight; 'rollback_failed' = a rollback
+    // partially failed and the row must be reconciled before deletion.
+    const cols = db.prepare('PRAGMA table_info(muted_members)').all() as { name: string }[];
+    if (cols.length > 0 && !cols.some((c) => c.name === 'status')) {
+      db.exec('ALTER TABLE muted_members ADD COLUMN status TEXT');
+    }
   }
 
   // Record the final schema version (INSERT OR IGNORE handles idempotency).

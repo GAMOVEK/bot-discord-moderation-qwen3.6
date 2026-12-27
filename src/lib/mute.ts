@@ -282,17 +282,49 @@ async function restoreChannelOverwrite(
   }
 }
 
+const muteLocks = new Map<string, Promise<void>>();
+
+/**
+ * Serializes mute-related operations per guild. Slash commands, event
+ * handlers (channel create, member leave) and reconciliation can invoke
+ * them concurrently; interleaved snapshot writes and role mutations would
+ * corrupt the tracking state, so every public entry point chains behind a
+ * per-guild queue. The map stores a rejection-swallowing tail so a failed
+ * task never blocks the operations queued behind it.
+ */
+function enqueue<T>(guildId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = muteLocks.get(guildId) ?? Promise.resolve();
+  const result = prev.then(() => fn());
+  const tail: Promise<void> = result.then(
+    () => {
+      if (muteLocks.get(guildId) === tail) muteLocks.delete(guildId);
+    },
+    () => {
+      if (muteLocks.get(guildId) === tail) muteLocks.delete(guildId);
+    },
+  );
+  muteLocks.set(guildId, tail);
+  return result;
+}
+
 export async function applyMute(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
+  return enqueue(guild.id, () => applyMuteInternal(db, guild, member, reason));
+}
+
+async function applyMuteInternal(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
   const role = await ensureMutedRole(guild);
   const roleAddedByUs = !member.roles.cache.has(role.id);
   if (roleAddedByUs) {
     await member.roles.add(role, reason ?? undefined);
   }
-  db.prepare('INSERT OR IGNORE INTO muted_members (guild_id, user_id, muted_at) VALUES (?, ?, ?)').run(
-    guild.id,
-    member.id,
-    Date.now(),
-  );
+  // Upsert with status='active': a fresh mute inserts a new tracking row,
+  // while a retry of a previously partially-rolled-back mute (or a re-mute
+  // of a pre-v8 row whose status is NULL) refreshes the row back to
+  // 'active' — INSERT OR IGNORE alone would leave the stale status in place.
+  db.prepare(
+    `INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES (?, ?, ?, 'active')
+     ON CONFLICT(guild_id, user_id) DO UPDATE SET status = 'active', muted_at = excluded.muted_at`,
+  ).run(guild.id, member.id, Date.now());
   const types = new Set(MUTE_CHANNEL_TYPES);
   const channels = Array.from(guild.channels.cache.values())
     .filter((ch) => types.has(ch.type))
@@ -315,18 +347,23 @@ export async function applyMute(db: DB, guild: Guild, member: GuildMember, reaso
     insertSnapshot.run(guild.id, ch.id, JSON.stringify(snapshot));
   }
   const failures: string[] = [];
-  const succeeded: NonThreadGuildBasedChannel[] = [];
+  // Channels this call may have modified, recorded BEFORE any write launches.
+  // A Discord write can succeed while cache verification fails (cache lag),
+  // so a channel that only reaches `succeeded` after verification would
+  // escape rollback and stay mutated. Rolling back over `attempted` covers
+  // every channel whose state could have changed.
+  const attempted: NonThreadGuildBasedChannel[] = [];
   await applyBatch(channels, async (ch) => {
     const label = ch.name ?? ch.id;
     try {
       const overwrites = ch.permissionOverwrites;
+      attempted.push(ch);
       if (overwrites.cache.has(role.id)) {
         await overwrites.edit(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
       } else {
         await overwrites.create(role.id, MUTE_OVERWRITE, { reason: reason ?? undefined });
       }
       verifyMuteOverwrite(overwrites.cache, role.id, label);
-      succeeded.push(ch);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Mute overwrite failed on channel ${label}: ${message}`);
@@ -340,7 +377,7 @@ export async function applyMute(db: DB, guild: Guild, member: GuildMember, reaso
     // include any overwrites from members muted earlier, so their mutes
     // survive the rollback.
     const rollbackFailures: string[] = [];
-    for (const ch of succeeded) {
+    for (const ch of attempted) {
       const label = ch.name ?? ch.id;
       try {
         await restoreChannelOverwrite(ch, role.id, priors.get(ch.id) ?? null, reason);
@@ -361,21 +398,42 @@ export async function applyMute(db: DB, guild: Guild, member: GuildMember, reaso
         rollbackFailures.push(`role: ${message}`);
       }
     }
-    db.prepare('DELETE FROM muted_members WHERE guild_id = ? AND user_id = ?').run(guild.id, member.id);
-    const rollbackNote = rollbackFailures.length > 0 ? `; rollback issues: ${rollbackFailures.join('; ')}` : '';
+    if (rollbackFailures.length === 0) {
+      // Full rollback succeeded: the real state is reconciled (no mute
+      // remnants anywhere), so the tracking row can be removed.
+      db.prepare('DELETE FROM muted_members WHERE guild_id = ? AND user_id = ?').run(guild.id, member.id);
+      throw new Error(
+        `Mute was not fully applied and was rolled back: ${failures.length} channel(s) failed verification or update: ${failures.join('; ')}`,
+      );
+    }
+    // Partial rollback: some channels (or the role removal) could not be
+    // restored, so the final state is unknown. Keep the tracking row with
+    // status='rollback_failed' so a retry or a reconciliation pass can find
+    // it; deleting it here would silently lose the partially-applied mute.
+    db.prepare(
+      "UPDATE muted_members SET status = 'rollback_failed' WHERE guild_id = ? AND user_id = ?",
+    ).run(guild.id, member.id);
     throw new Error(
-      `Mute was not fully applied and was rolled back: ${failures.length} channel(s) failed verification or update: ${failures.join('; ')}${rollbackNote}`,
+      `Mute was not fully applied and was only PARTIALLY rolled back: ${failures.length} channel(s) failed verification or update: ${failures.join('; ')}; rollback issues: ${rollbackFailures.join('; ')}`,
     );
   }
 }
 
 export async function removeMute(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
+  return enqueue(guild.id, () => removeMuteInternal(db, guild, member, reason));
+}
+
+async function removeMuteInternal(db: DB, guild: Guild, member: GuildMember, reason: string | null): Promise<void> {
   const role = findMutedRole(guild);
   if (!role) return;
   if (member.roles.cache.has(role.id)) {
     await member.roles.remove(role, reason ?? undefined);
   }
   db.prepare('DELETE FROM muted_members WHERE guild_id = ? AND user_id = ?').run(guild.id, member.id);
+  // Count every remaining tracking row regardless of status: NULL (muted
+  // before v8), 'active', and 'rollback_failed' (final state unknown) all
+  // mean the guild still has muted members or unresolved mute state, so the
+  // global overwrite restore must not run while any of them exist.
   const countRow = db
     .prepare('SELECT COUNT(*) AS remaining FROM muted_members WHERE guild_id = ? AND user_id != ?')
     .get(guild.id, member.id) as { remaining: number } | undefined;
@@ -410,6 +468,57 @@ export async function removeMute(db: DB, guild: Guild, member: GuildMember, reas
   for (const row of rows) {
     if (!liveChannelIds.has(row.channel_id)) {
       deleteRow.run(guild.id, row.channel_id);
+    }
+  }
+}
+
+/**
+ * V12 Defect B: cleanup when a tracked member leaves the guild. Deletes the
+ * muted_members row (strictly scoped to this guild, so rows of other guilds
+ * are never touched) and, when no tracked member remains, restores the
+ * channel overwrites from the snapshots. A leave must NEVER restore the
+ * overwrites while another member is still tracked as muted (NULL, 'active'
+ * or 'rollback_failed' all count), because that member still needs the deny
+ * bits. The departed member can no longer hold the Muted role, so even a
+ * 'rollback_failed' row is stale once they are gone and is deleted.
+ */
+export async function cleanupMutedMemberOnLeave(db: DB, guild: Guild, userId: string): Promise<void> {
+  return enqueue(guild.id, () => cleanupMutedMemberOnLeaveInternal(db, guild, userId));
+}
+
+async function cleanupMutedMemberOnLeaveInternal(db: DB, guild: Guild, userId: string): Promise<void> {
+  const deleteResult = db
+    .prepare('DELETE FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .run(guild.id, userId);
+  if (deleteResult.changes === 0) return; // member was not tracked in this guild; nothing to do
+  const role = findMutedRole(guild);
+  if (!role) return; // no Muted role left to restore; the stale row is gone
+  const countRow = db
+    .prepare('SELECT COUNT(*) AS remaining FROM muted_members WHERE guild_id = ?')
+    .get(guild.id) as { remaining: number } | undefined;
+  if ((countRow?.remaining ?? 0) > 0) return; // another muted member keeps the overwrites in place
+  const selectSnapshot = db.prepare(
+    'SELECT overwrite_json FROM mute_overwrite_snapshots WHERE guild_id = ? AND channel_id = ?',
+  );
+  const channels = Array.from(guild.channels.cache.values())
+    .filter((ch): ch is NonThreadGuildBasedChannel => {
+      if (!('permissionOverwrites' in ch)) return false;
+      return ch.permissionOverwrites.cache.has(role.id);
+    });
+  await applyBatch(channels, async (ch) => {
+    const row = selectSnapshot.get(guild.id, ch.id) as { overwrite_json: string } | undefined;
+    const snapshot = row ? parseSnapshot(row.overwrite_json) : null;
+    await restoreChannelOverwrite(ch, role.id, snapshot, null);
+  });
+  // Orphan cleanup: drop snapshot rows whose channel no longer exists.
+  const liveChannelIds = new Set(guild.channels.cache.keys());
+  const rows = db
+    .prepare('SELECT channel_id FROM mute_overwrite_snapshots WHERE guild_id = ?')
+    .all(guild.id) as { channel_id: string }[];
+  const deleteSnapshot = db.prepare('DELETE FROM mute_overwrite_snapshots WHERE guild_id = ? AND channel_id = ?');
+  for (const row of rows) {
+    if (!liveChannelIds.has(row.channel_id)) {
+      deleteSnapshot.run(guild.id, row.channel_id);
     }
   }
 }
