@@ -74,7 +74,8 @@ Quand la fonctionnalité est activée **et** qu'un salon est choisi, le bot envo
 
 Limites de la journalisation :
 
-- Si le bot vient de redémarrer, un message peut être « partiel » (contenu absent du cache). Le bot le récupère alors via l'API avant de le journaliser.
+- Le bot s'abonne aux messages partiels (`Partials.Message`) : les modifications survenues pendant qu'il était hors ligne sont quand même détectées. Si le bot vient de redémarrer, un message peut être « partiel » (contenu absent du cache). Le bot le récupère alors via l'API avant de le journaliser.
+- Limite API : un message partiel n'est récupérable que tant qu'il existe encore côté Discord (non supprimé entre-temps). Un message supprimé avant la récupération est ignoré — son contenu est alors introuvable.
 - Pour une modification : si le **nouveau** message ne peut pas être récupéré, la journalisation est ignorée (impossible de vérifier que le contenu a changé). Si seul l'**ancien** message est irrécupérable, le log est quand même envoyé avec `[Content unavailable]` comme contenu d'origine — rien n'est présenté comme original s'il ne l'est pas.
 - Le contenu est tronqué à 1024 caractères par champ d'embed et les syntaxes de mention (`@user`, `#salon`, `@role`) sont échappées pour éviter toute injection de mention dans le salon de log.
 

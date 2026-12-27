@@ -141,7 +141,11 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
   client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
     try {
       if (!newMessage.guild || newMessage.author?.bot) return;
-      if (oldMessage.content === newMessage.content) return;
+      // Partial messages (e.g. delivered right after a restart via
+      // Partials.Message) carry no content, so comparing it would silently
+      // skip every edit. postMessageEditLog fetches both messages and
+      // compares the recovered content instead.
+      if (!oldMessage.partial && !newMessage.partial && oldMessage.content === newMessage.content) return;
       await postMessageEditLog(ctx, newMessage.guild, oldMessage, newMessage);
     } catch (error) {
       console.error(`MessageUpdate logging failed for message ${newMessage.id}:`, error);

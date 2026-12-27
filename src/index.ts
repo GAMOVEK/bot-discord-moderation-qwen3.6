@@ -38,7 +38,9 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
   ],
-  partials: [Partials.Channel],
+  // Partials.Message lets MessageUpdate fire for messages edited while the bot
+  // was offline; their content is missing until fetched (see events/register.ts).
+  partials: [Partials.Channel, Partials.Message],
 });
 
 stopCleanup = registerEvents(client, { db: db.db, cache: db.cache });

@@ -1,7 +1,7 @@
-CURRENT: T79 | next: enable Partials.Message in index.ts + fix partial content comparison in register.ts MessageUpdate | last green: npm test (325/325) + npm run build
+CURRENT: T80 | next: verify README and code /clear limits match (1-100), grep for stale occurrences | last green: npm test (332/332) + npm run build
 - [x] T77 §1 mute hardening: DANGEROUS_ROLE_PERMISSIONS 13 entries + justifications, strict verifyMuteOverwrite (throws, channel context), aggregated failures in applyMute, verify after create in applyMuteOverwriteToChannel -- done when: `npm test` green with new tests
 - [x] T78 §1 mute backup/restore: migration 5→6 snapshot table, snapshot pre-mute overwrite state, restore only system-modified bits on unmute, orphan cleanup (deleted channels), restart resilience -- done when: `npm test` green incl. migration test on old DB
-- [ ] T79 §2 Partials.Message: enable in index.ts, fix partial content comparison in register.ts MessageUpdate, tests for cached/partial/unrecoverable/multi-edit states, document API limits -- done when: `npm test` green
+- [x] T79 §2 Partials.Message: enable in index.ts, fix partial content comparison in register.ts MessageUpdate, tests for cached/partial/unrecoverable/multi-edit states, document API limits -- done when: `npm test` green
 - [ ] T80 §3 /clear consistency: verify README and code limits match (already 1-100), grep for stale occurrences -- done when: grep confirms consistency
 - [ ] T81 §4 permission/security audit of ALL moderation commands (user+bot perms, hierarchy, owner/self protection, option validation, no bypass path) -- done when: findings documented, fixes applied if any
 - [ ] T82 §5 npm audit: analyze each vulnerability, no --force, no masking -- done when: audit output assessed
