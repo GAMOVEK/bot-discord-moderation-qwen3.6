@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 export type DB = InstanceType<typeof Database>;
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS muted_members (
   guild_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   muted_at INTEGER NOT NULL,
-  status TEXT,
+  status TEXT CHECK (status IS NULL OR status IN ('active', 'mutating', 'restoring', 'restore_failed', 'rollback_failed')),
   PRIMARY KEY (guild_id, user_id)
 );
 
@@ -225,6 +225,36 @@ function runMigrations(db: DB): number {
     const cols = db.prepare('PRAGMA table_info(muted_members)').all() as { name: string }[];
     if (cols.length > 0 && !cols.some((c) => c.name === 'status')) {
       db.exec('ALTER TABLE muted_members ADD COLUMN status TEXT');
+    }
+  }
+
+  if (version < 9) {
+    // v8→v9: CHECK constraint on muted_members.status with the in-flight
+    // operation statuses (V14): 'mutating' (mute role/overwrite application
+    // in progress), 'restoring' (unmute overwrite restoration in progress),
+    // 'restore_failed' (restoration partially failed, needs reconciliation).
+    // SQLite cannot ALTER a CHECK constraint, so the table is rebuilt (same
+    // pattern as migration 2→3). Existing values (NULL, 'active',
+    // 'rollback_failed') all remain valid and are preserved as-is.
+    // muted_members has no secondary indexes, so none need recreating.
+    const table = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'muted_members'")
+      .get() as { sql: string } | undefined;
+    if (table && !table.sql.includes('mutating')) {
+      db.pragma('foreign_keys = OFF');
+      db.exec(`
+        CREATE TABLE muted_members_new (
+          guild_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          muted_at INTEGER NOT NULL,
+          status TEXT CHECK (status IS NULL OR status IN ('active', 'mutating', 'restoring', 'restore_failed', 'rollback_failed')),
+          PRIMARY KEY (guild_id, user_id)
+        );
+        INSERT INTO muted_members_new SELECT guild_id, user_id, muted_at, status FROM muted_members;
+        DROP TABLE muted_members;
+        ALTER TABLE muted_members_new RENAME TO muted_members;
+      `);
+      db.pragma('foreign_keys = ON');
     }
   }
 

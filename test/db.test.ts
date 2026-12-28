@@ -38,8 +38,8 @@ function createTestCtx(overrides: { db?: Database.Database; cache?: any } = {}) 
 
 // ── Schema & Migrations ──────────────────────────────────────────────
 
-test('SCHEMA_VERSION is 8', () => {
-  assert.equal(SCHEMA_VERSION, 8);
+test('SCHEMA_VERSION is 9', () => {
+  assert.equal(SCHEMA_VERSION, 9);
 });
 
 test('ensureSchema creates all tables', () => {
@@ -467,7 +467,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
   // No migrations table yet — simulates v0
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify automod_events table was created
   const tables = db
@@ -485,7 +485,7 @@ test('runMigrations: step-by-step 0→1→2 (v0 DB)', () => {
     .prepare('SELECT version FROM migrations ORDER BY version ASC')
     .all() as { version: number }[];
   assert.ok(migrations.length >= 1);
-  assert.ok(migrations.some(m => m.version === 8));
+  assert.ok(migrations.some(m => m.version === 9));
 
   db.close();
 });
@@ -517,7 +517,7 @@ test('runMigrations: 1→2 step (v1 DB with automod_events but no channel_id)', 
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (1, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify channel_id added
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -566,7 +566,7 @@ test('runMigrations: 0→1 step only (v0 DB, stop after step 1)', () => {
 
   // Now ensureSchema should apply migrations 1→2, 2→3, 3→4, 4→5 and 5→6
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify channel_id added by migration 2
   const cols = db.prepare('PRAGMA table_info(cases)').all() as { name: string }[];
@@ -590,7 +590,7 @@ test('runMigrations: 3→4 adds message log columns to guild_settings (v3 DB)', 
   db.prepare("INSERT INTO guild_settings (guild_id) VALUES ('g1')").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify message log columns were added
   const cols = db.prepare('PRAGMA table_info(guild_settings)').all() as { name: string }[];
@@ -628,7 +628,7 @@ test('runMigrations: 4→5 adds kind column to automod_events and backfills mess
   db.prepare("INSERT INTO automod_events (guild_id, channel_id, user_id, created_at) VALUES ('g1', 'ch1', 'u1', ?)").run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify kind column was added
   const cols = db.prepare('PRAGMA table_info(automod_events)').all() as { name: string }[];
@@ -662,7 +662,7 @@ test('runMigrations: 5→6 creates mute_overwrite_snapshots (v5 DB)', () => {
   db.prepare('INSERT INTO migrations (version, applied_at) VALUES (5, ?)').run(Date.now());
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   // Verify the snapshot table was created with the expected columns
   const tables = db
@@ -705,7 +705,7 @@ test('runMigrations: 7→8 adds status column to muted_members (v7 DB)', () => {
   db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at) VALUES ('g1', 'u1', 100)").run();
 
   const applied = ensureSchema(db);
-  assert.equal(applied, 8);
+  assert.equal(applied, 9);
 
   const cols = db.prepare('PRAGMA table_info(muted_members)').all() as { name: string }[];
   const colNames = cols.map((c) => c.name);
@@ -721,6 +721,59 @@ test('runMigrations: 7→8 adds status column to muted_members (v7 DB)', () => {
   assert.equal(row2.status, 'active');
 
   // Second run is a no-op
+  assert.equal(ensureSchema(db), 0);
+
+  db.close();
+});
+
+test('runMigrations: 8→9 rebuilds muted_members with status CHECK constraint (v8 DB)', () => {
+  const db = new Database(':memory:');
+  // Simulate a deployed v8 database: status column without the CHECK constraint.
+  db.exec(`
+    CREATE TABLE muted_members (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      muted_at INTEGER NOT NULL,
+      status TEXT,
+      PRIMARY KEY (guild_id, user_id)
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (8, ?)').run(Date.now());
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u1', 100, NULL)").run();
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u2', 200, 'active')").run();
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u3', 300, 'rollback_failed')").run();
+
+  const applied = ensureSchema(db);
+  assert.equal(applied, 9);
+
+  // The stored DDL now carries the CHECK constraint (guard: 'mutating' present).
+  const table = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'muted_members'")
+    .get() as { sql: string };
+  assert.ok(table.sql.includes('mutating'));
+
+  // All pre-v9 rows are preserved with their original status.
+  const rows = db
+    .prepare('SELECT user_id, muted_at, status FROM muted_members ORDER BY user_id')
+    .all() as { user_id: string; muted_at: number; status: string | null }[];
+  assert.deepEqual(rows, [
+    { user_id: 'u1', muted_at: 100, status: null },
+    { user_id: 'u2', muted_at: 200, status: 'active' },
+    { user_id: 'u3', muted_at: 300, status: 'rollback_failed' },
+  ]);
+
+  // The new in-flight statuses (V14) are accepted.
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u4', 400, 'mutating')").run();
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u5', 500, 'restoring')").run();
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u6', 600, 'restore_failed')").run();
+
+  // Corrupted statuses are rejected by the CHECK constraint.
+  assert.throws(() => {
+    db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u7', 700, 'bogus')").run();
+  });
+
+  // Second run is a no-op.
   assert.equal(ensureSchema(db), 0);
 
   db.close();
