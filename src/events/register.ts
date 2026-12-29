@@ -48,8 +48,10 @@ export function registerEvents(client: Client, ctx: AppContext): () => void {
     for (const guild of readyClient.guilds.cache.values()) {
       try {
         const result = await reconcileGuildMutedMembers(ctx.db, guild);
-        if (result.added > 0 || result.removed > 0) {
-          console.log(`Muted reconcile guild ${guild.id}: +${result.added} tracked, -${result.removed} stale.`);
+        if (result.added > 0 || result.removed > 0 || result.snapshotsCleaned > 0) {
+          console.log(
+            `Muted reconcile guild ${guild.id}: +${result.added} tracked, -${result.removed} stale, -${result.snapshotsCleaned} orphan snapshot(s).`,
+          );
         }
         for (const warning of result.warnings) {
           console.warn(`Muted reconcile guild ${guild.id}: ${warning}`);

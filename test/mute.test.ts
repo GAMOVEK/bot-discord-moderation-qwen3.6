@@ -1379,6 +1379,144 @@ test('removeMute: untracked member failure leaves no tracking row', async () => 
   assert.deepEqual(ow.calls, []);
 });
 
+// V15 Defaut A (T106): removeMute doit etre idempotent, reprenable apres
+// restore_failed, resilient a une panne SQLite de nettoyage, preservant les
+// snapshots apres succes, et fonctionnel pour un membre non suivi.
+
+test('removeMute: double call on an already-unmuted member is a safe no-op', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const guild = makeGuild({ roles: [mutedRole], channels: [makeChannel(ChannelType.GuildText, ow)] });
+  const { member, removed } = makeMember([], 'user-double');
+  // First call: no tracking row, no role, no overwrite — nothing to do.
+  await removeMute(db, guild, member, null);
+  // Second call must behave identically: no synthesized row, no Discord write.
+  await removeMute(db, guild, member, null);
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM muted_members').get() as { n: number }).n;
+  assert.equal(count, 0);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(ow.calls, []);
+});
+
+test('removeMute: retry after restore_failed completes the unmute and cleans up', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  const { member, removed } = makeMember(['muted-id'], 'user-retry');
+  await applyMute(db, guild, member, null);
+  // Simulate a previous unmute attempt that failed mid-way.
+  db.prepare(
+    "UPDATE muted_members SET status = 'restore_failed' WHERE guild_id = 'guild1' AND user_id = 'user-retry'",
+  ).run();
+  let failRemove = true;
+  const realRemove = member.roles.remove;
+  member.roles.remove = async (role, reason) => {
+    if (failRemove) throw new Error('injected retry failure');
+    return realRemove(role, reason);
+  };
+  await assert.rejects(() => removeMute(db, guild, member, null), (err: Error) =>
+    err.message.includes('injected retry failure'),
+  );
+  let row = db
+    .prepare('SELECT status FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .get('guild1', 'user-retry') as { status: string | null } | undefined;
+  assert.ok(row);
+  assert.equal(row.status, 'restore_failed');
+  // The role removal works again: the retry must now complete fully.
+  failRemove = false;
+  await removeMute(db, guild, member, null);
+  row = db
+    .prepare('SELECT status FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .get('guild1', 'user-retry') as { status: string | null } | undefined;
+  assert.equal(row, undefined);
+  assert.ok(removed.includes('muted-id'));
+  // The pre-mute snapshot was empty, so the overwrite is deleted entirely.
+  assert.equal(ow.get('muted-id'), undefined);
+  // Snapshots are deliberately kept after a successful unmute.
+  const snapshot = getSnapshot(db, 'guild1', ch.id);
+  assert.ok(snapshot);
+  assert.deepEqual(snapshot, { allow: '0', deny: '0' });
+});
+
+test('removeMute: SQLite failure on the final cleanup keeps the row as restore_failed', async () => {
+  const db = makeTestDb();
+  db.exec(
+    "CREATE TRIGGER fail_cleanup_delete BEFORE DELETE ON muted_members BEGIN SELECT RAISE(ABORT, 'injected cleanup delete failure'); END;",
+  );
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const guild = makeGuild({ roles: [mutedRole], channels: [makeChannel(ChannelType.GuildText, ow)] });
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-cleanfail', 1, 'active')",
+  ).run();
+  ow.set('muted-id', 0n, PermissionFlagsBits.SendMessages);
+  const { member, removed } = makeMember(['muted-id'], 'user-cleanfail');
+  await assert.rejects(() => removeMute(db, guild, member, null), (err: Error) =>
+    err.message.includes('injected cleanup delete failure'),
+  );
+  // The Discord side completed: role removed and overwrite restored.
+  assert.ok(removed.includes('muted-id'));
+  assert.equal(ow.get('muted-id'), undefined);
+  // The tracking row must not be lost: the cleanup failure leaves it as
+  // 'restore_failed' so a retry or reconciliation can finish the unmute.
+  const row = db
+    .prepare('SELECT status FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .get('guild1', 'user-cleanfail') as { status: string | null } | undefined;
+  assert.ok(row);
+  assert.equal(row.status, 'restore_failed');
+});
+
+test('removeMute: successful unmute preserves the snapshot and restores its non-mute bits', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow, 'ch-keep-snapshot');
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  // Pre-mute state denied Speak: the restore must keep that bit instead of
+  // deleting the whole overwrite.
+  insertSnapshot(db, 'guild1', 'ch-keep-snapshot', '0', PermissionFlagsBits.Speak.toString());
+  const allMuteDenies = REQUIRED_DENIES.reduce((acc, flag) => acc | flag, 0n);
+  ow.set('muted-id', 0n, allMuteDenies);
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-keep', 1, 'active')",
+  ).run();
+  const { member, removed } = makeMember(['muted-id'], 'user-keep');
+  await removeMute(db, guild, member, null);
+  assert.ok(removed.includes('muted-id'));
+  // The overwrite survived with only the pre-mute Speak deny.
+  const after = ow.get('muted-id');
+  assert.ok(after);
+  assert.equal(after.deny, PermissionFlagsBits.Speak);
+  assert.equal(after.allow, 0n);
+  // The snapshot is untouched: a later re-mute reuses it via INSERT OR IGNORE.
+  const snapshot = getSnapshot(db, 'guild1', 'ch-keep-snapshot');
+  assert.ok(snapshot);
+  assert.deepEqual(snapshot, { allow: '0', deny: PermissionFlagsBits.Speak.toString() });
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM muted_members').get() as { n: number }).n;
+  assert.equal(count, 0);
+});
+
+test('removeMute: untracked member without snapshot unmutes via the legacy blanket delete', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const guild = makeGuild({ roles: [mutedRole], channels: [makeChannel(ChannelType.GuildText, ow)] });
+  // No snapshot row (e.g. a mute predating migration 6) and no tracking row.
+  const allMuteDenies = REQUIRED_DENIES.reduce((acc, flag) => acc | flag, 0n);
+  ow.set('muted-id', 0n, allMuteDenies);
+  const { member, removed } = makeMember(['muted-id'], 'user-legacy');
+  await removeMute(db, guild, member, null);
+  assert.ok(removed.includes('muted-id'));
+  // Missing snapshot falls back to deleting the whole overwrite.
+  assert.equal(ow.get('muted-id'), undefined);
+  assert.ok(ow.calls.some((c) => c.op === 'delete' && c.id === 'muted-id'));
+  const count = (db.prepare('SELECT COUNT(*) AS n FROM muted_members').get() as { n: number }).n;
+  assert.equal(count, 0);
+});
+
 // ---------------------------------------------------------------------------
 // T87: startup reconciliation of muted_members (V12 Defect A)
 // ---------------------------------------------------------------------------
@@ -1519,7 +1657,10 @@ test('reconcile: V14 defect D - interrupted restores (restoring/restore_failed) 
   assert.equal(result.added, 0);
   assert.equal(result.removed, 2);
   assert.equal(result.kept, 0);
-  assert.deepEqual(result.warnings, []);
+  // V15 Defect D: the snapshots survive on live channels and no tracked
+  // member depends on them anymore, so they are flagged as ambiguous.
+  assert.equal(result.warnings.length, 1);
+  assert.ok(result.warnings[0].includes('ambiguous'));
   // Both rows are gone because the restore actually succeeded: the first
   // cleanup saw the other tracked member and dropped its row without a
   // Discord mutation, the last one restored the shared overwrites once.
@@ -1605,7 +1746,10 @@ test('reconcile: V14 defect D - crash mid-restore leaves a restoring row the res
     assert.equal(result.complete, true);
     assert.equal(result.removed, 1);
     assert.equal(result.kept, 0);
-    assert.deepEqual(result.warnings, []);
+    // V15 Defect D: the snapshot survives on a live channel with no tracked
+    // member left, so it is flagged as ambiguous for manual review.
+    assert.equal(result.warnings.length, 1);
+    assert.ok(result.warnings[0].includes('ambiguous'));
     const rows = db
       .prepare("SELECT user_id FROM muted_members WHERE guild_id = 'guild1'")
       .all() as { user_id: string }[];
@@ -1617,6 +1761,531 @@ test('reconcile: V14 defect D - crash mid-restore leaves a restoring row the res
     if (db.open) db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ── reconcile: interrupted mute completion (V15 defect C, T105) ──
+
+/** Asserts every mute deny bit is set on a raw overwrite entry. */
+function assertFullMuteDeny(entry: { allow: bigint; deny: bigint } | undefined, context: string): void {
+  assert.ok(entry, `${context}: expected an overwrite entry`);
+  for (const [name, bit] of Object.entries(MUTE_BITS)) {
+    assert.equal(entry.deny & bit, bit, `${context}: deny bit ${name} missing`);
+  }
+}
+
+test('reconcile: V15 defect C - interrupted mute completed when crash happened before role.add', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 100, 'mutating')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow1 = makeOverwritesMock('muted-id');
+  const ow2 = makeOverwritesMock('muted-id');
+  const ch1 = makeChannel(ChannelType.GuildText, ow1, 'ch-1');
+  const ch2 = makeChannel(ChannelType.GuildText, ow2, 'ch-2');
+  // The interrupted run snapshotted the pre-mute state, then died before role.add.
+  insertSnapshot(db, 'guild1', ch1.id, '0', '0');
+  insertSnapshot(db, 'guild1', ch2.id, '0', '0');
+  // The member does NOT hold the Muted role: the crash happened before role.add.
+  const member = makeMember([], 'user-crash');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch1, ch2],
+    memberList: [{ id: 'user-crash', roleIds: [] }],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', member.member],
+  ]);
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.deepEqual(result.warnings, []);
+  // Role re-added (observable state, not call count).
+  assert.equal(member.member.roles.cache.has('muted-id'), true);
+  // All mute deny bits applied on both channels.
+  assertFullMuteDeny(ow1.get('muted-id'), 'ch-1');
+  assertFullMuteDeny(ow2.get('muted-id'), 'ch-2');
+  // Row flipped to active only after full verification; muted_at preserved.
+  const row = db
+    .prepare(
+      "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { muted_at: number; status: string } | undefined;
+  assert.deepEqual(row, { muted_at: 100, status: 'active' });
+  // Snapshots preserved (the channels still exist).
+  assert.deepEqual(getSnapshot(db, 'guild1', ch1.id), { allow: '0', deny: '0' });
+  assert.deepEqual(getSnapshot(db, 'guild1', ch2.id), { allow: '0', deny: '0' });
+});
+
+test('reconcile: V15 defect C - interrupted mute completed when crash happened after role.add but before any overwrite', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 150, 'mutating')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow1 = makeOverwritesMock('muted-id');
+  const ow2 = makeOverwritesMock('muted-id');
+  const ch1 = makeChannel(ChannelType.GuildText, ow1, 'ch-1');
+  const ch2 = makeChannel(ChannelType.GuildText, ow2, 'ch-2');
+  // The member still holds the Muted role; no channel overwrite was applied yet.
+  const member = makeMember(['muted-id'], 'user-crash');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch1, ch2],
+    memberList: [{ id: 'user-crash', roleIds: ['muted-id'] }],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', member.member],
+  ]);
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.deepEqual(result.warnings, []);
+  // Role kept, not re-added nor removed.
+  assert.equal(member.member.roles.cache.has('muted-id'), true);
+  assert.deepEqual(member.removed, []);
+  // Both channels got the full deny set from scratch.
+  assertFullMuteDeny(ow1.get('muted-id'), 'ch-1');
+  assertFullMuteDeny(ow2.get('muted-id'), 'ch-2');
+  const row = db
+    .prepare(
+      "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { muted_at: number; status: string } | undefined;
+  assert.deepEqual(row, { muted_at: 150, status: 'active' });
+});
+
+test('reconcile: V15 defect C - partial overwrites completed, already-applied channel skipped idempotently', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 175, 'mutating')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const owFull = makeOverwritesMock('muted-id');
+  const owPartial = makeOverwritesMock('muted-id');
+  const owEmpty = makeOverwritesMock('muted-id');
+  const chFull = makeChannel(ChannelType.GuildText, owFull, 'ch-full');
+  const chPartial = makeChannel(ChannelType.GuildText, owPartial, 'ch-partial');
+  const chEmpty = makeChannel(ChannelType.GuildText, owEmpty, 'ch-empty');
+  // ch-full: fully applied before the crash; ch-partial: only one deny bit;
+  // ch-empty: nothing applied yet.
+  owFull.set('muted-id', 0n, MUTE_DENY_ALL);
+  owPartial.set('muted-id', 0n, MUTE_BITS.SendMessages);
+  const member = makeMember(['muted-id'], 'user-crash');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [chFull, chPartial, chEmpty],
+    memberList: [{ id: 'user-crash', roleIds: ['muted-id'] }],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', member.member],
+  ]);
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.deepEqual(result.warnings, []);
+  // All three channels end fully denied.
+  assertFullMuteDeny(owFull.get('muted-id'), 'ch-full');
+  assertFullMuteDeny(owPartial.get('muted-id'), 'ch-partial');
+  assertFullMuteDeny(owEmpty.get('muted-id'), 'ch-empty');
+  // Idempotency: the already-complete channel was verified and skipped, never
+  // rewritten (no create/edit call on ch-full).
+  assert.deepEqual(
+    owFull.calls.filter((c) => c.op === 'create' || c.op === 'edit'),
+    [],
+  );
+  const row = db
+    .prepare(
+      "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { muted_at: number; status: string } | undefined;
+  assert.deepEqual(row, { muted_at: 175, status: 'active' });
+});
+
+test('reconcile: V15 defect C - restart with file DB completes a mixed multi-channel interrupted mute', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mute-complete-crash-'));
+  const dbPath = join(dir, 'test.db');
+  let db = new Database(dbPath);
+  try {
+    ensureSchema(db);
+    const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+    const ow1 = makeOverwritesMock('muted-id');
+    const ow2 = makeOverwritesMock('muted-id');
+    const ch1 = makeChannel(ChannelType.GuildText, ow1, 'ch-mixed-1');
+    const ch2 = makeChannel(ChannelType.GuildText, ow2, 'ch-mixed-2');
+
+    // Phase 1: the mute runs and applies ch-1, then the process dies before
+    // ch-2. Simulated crash state: role still held, ch-1 applied, ch-2 not.
+    const guild = makeGuild({ roles: [mutedRole], channels: [ch1, ch2] });
+    const member = makeMember([], 'user-crash');
+    await applyMute(db, guild, member.member, 'spam');
+    await ow2.delete('muted-id');
+    db.prepare(
+      "UPDATE muted_members SET status = 'mutating' WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    ).run();
+
+    // Phase 2 (restart): same file DB, fresh mocks; Discord state persists.
+    db.close();
+    db = new Database(dbPath);
+    const afterRestart = makeGuild({
+      roles: [mutedRole],
+      channels: [ch1, ch2],
+      memberList: [{ id: 'user-crash', roleIds: ['muted-id'] }],
+    });
+    const restartMember = makeMember(['muted-id'], 'user-crash');
+    (afterRestart as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache =
+      new Map([['user-crash', restartMember.member]]);
+    const result = await reconcileGuildMutedMembers(db, afterRestart);
+    assert.equal(result.complete, true);
+    assert.equal(result.kept, 1);
+    assert.deepEqual(result.warnings, []);
+    // ch-1 (already applied before the crash) keeps its full deny set.
+    assertFullMuteDeny(ow1.get('muted-id'), 'ch-mixed-1');
+    // ch-2 (crash before its overwrite) got completed.
+    assertFullMuteDeny(ow2.get('muted-id'), 'ch-mixed-2');
+    // Role still held (added before the crash, not re-added).
+    assert.equal(restartMember.member.roles.cache.has('muted-id'), true);
+    assert.deepEqual(restartMember.removed, []);
+    const row = db
+      .prepare(
+        "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+      )
+      .get() as { muted_at: number; status: string } | undefined;
+    assert.ok(row);
+    assert.equal(row.status, 'active');
+    // Snapshots preserved from phase 1.
+    assert.deepEqual(getSnapshot(db, 'guild1', ch1.id), { allow: '0', deny: '0' });
+    assert.deepEqual(getSnapshot(db, 'guild1', ch2.id), { allow: '0', deny: '0' });
+  } finally {
+    if (db.open) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reconcile: V15 defect C - Discord failure during completion keeps the row mutating and warns', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 200, 'mutating')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow1 = makeOverwritesMock('muted-id');
+  const ow2 = makeOverwritesMock('muted-id');
+  const ch1 = makeChannel(ChannelType.GuildText, ow1, 'ch-1');
+  const ch2 = makeChannel(ChannelType.GuildText, ow2, 'ch-2');
+  insertSnapshot(db, 'guild1', ch1.id, '0', '0');
+  insertSnapshot(db, 'guild1', ch2.id, '0', '0');
+  const member = makeMember(['muted-id'], 'user-crash');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch1, ch2],
+    memberList: [{ id: 'user-crash', roleIds: ['muted-id'] }],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', member.member],
+  ]);
+  // ch-2's overwrite creation fails, e.g. Missing Permissions.
+  ow2.create = async () => {
+    throw new Error('Missing Permissions');
+  };
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.ok(
+    result.warnings.some((w) => w.includes('user-crash') && w.includes('Missing Permissions')),
+  );
+  // ch-1 (processed first) was applied before the failure.
+  assertFullMuteDeny(ow1.get('muted-id'), 'ch-1');
+  // ch-2 has no entry: the failed create left no half-state.
+  assert.equal(ow2.get('muted-id'), undefined);
+  // Row stays 'mutating' for retry on next startup, muted_at preserved.
+  const row = db
+    .prepare(
+      "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { muted_at: number; status: string } | undefined;
+  assert.deepEqual(row, { muted_at: 200, status: 'mutating' });
+});
+
+test('reconcile: V15 defect C - a second restart completes the mute after a failed first attempt', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 200, 'mutating')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow1 = makeOverwritesMock('muted-id');
+  const ow2 = makeOverwritesMock('muted-id');
+  const ch1 = makeChannel(ChannelType.GuildText, ow1, 'ch-1');
+  const ch2 = makeChannel(ChannelType.GuildText, ow2, 'ch-2');
+  insertSnapshot(db, 'guild1', ch1.id, '0', '0');
+  insertSnapshot(db, 'guild1', ch2.id, '0', '0');
+  const member = makeMember(['muted-id'], 'user-crash');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch1, ch2],
+    memberList: [{ id: 'user-crash', roleIds: ['muted-id'] }],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', member.member],
+  ]);
+  // First attempt: ch-2's create fails.
+  const workingCreate = ow2.create;
+  ow2.create = async () => {
+    throw new Error('Missing Permissions');
+  };
+
+  const first = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(first.complete, true);
+  assert.equal(first.kept, 1);
+  assert.ok(first.warnings.some((w) => w.includes('user-crash')));
+  const rowAfterFirst = db
+    .prepare(
+      "SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterFirst?.status, 'mutating');
+
+  // Second restart: the failing create works again; completion must finish
+  // without breaking what the failed attempt already applied.
+  ow2.create = workingCreate;
+  const second = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(second.complete, true);
+  assert.equal(second.kept, 1);
+  assert.deepEqual(second.warnings, []);
+  // ch-1 survived the failed attempt untouched, ch-2 now fully applied.
+  assertFullMuteDeny(ow1.get('muted-id'), 'ch-1');
+  assertFullMuteDeny(ow2.get('muted-id'), 'ch-2');
+  // Role still held throughout.
+  assert.equal(member.member.roles.cache.has('muted-id'), true);
+  assert.deepEqual(member.removed, []);
+  const rowAfterSecond = db
+    .prepare(
+      "SELECT muted_at, status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-crash'",
+    )
+    .get() as { muted_at: number; status: string } | undefined;
+  assert.deepEqual(rowAfterSecond, { muted_at: 200, status: 'active' });
+});
+
+test('reconcile: V15 defect C - completing an interrupted mute does not disturb another active mute', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-crash', 100, 'mutating')",
+  ).run();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-ok', 50, 'active')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const owCrash = makeOverwritesMock('muted-id');
+  const owOk = makeOverwritesMock('muted-id');
+  const chCrash = makeChannel(ChannelType.GuildText, owCrash, 'ch-crash');
+  const chOk = makeChannel(ChannelType.GuildText, owOk, 'ch-ok');
+  insertSnapshot(db, 'guild1', chCrash.id, '0', '0');
+  insertSnapshot(db, 'guild1', chOk.id, '0', '0');
+  // user-ok's overwrites were applied by a successful earlier mute.
+  owOk.set('muted-id', 0n, MUTE_DENY_ALL);
+  // user-crash: no role, no overwrites (crash before role.add).
+  const crashMember = makeMember([], 'user-crash');
+  const okMember = makeMember(['muted-id'], 'user-ok');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [chCrash, chOk],
+    memberList: [
+      { id: 'user-crash', roleIds: [] },
+      { id: 'user-ok', roleIds: ['muted-id'] },
+    ],
+  });
+  (guild as unknown as { members: { cache: Map<string, GuildMember> } }).members.cache = new Map([
+    ['user-crash', crashMember.member],
+    ['user-ok', okMember.member],
+  ]);
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 2);
+  assert.deepEqual(result.warnings, []);
+  // user-crash's mute completed.
+  assert.equal(crashMember.member.roles.cache.has('muted-id'), true);
+  assertFullMuteDeny(owCrash.get('muted-id'), 'ch-crash');
+  // user-ok untouched: role still held, overwrite bitfield unchanged, row kept.
+  assert.equal(okMember.member.roles.cache.has('muted-id'), true);
+  assert.deepEqual(okMember.removed, []);
+  assertFullMuteDeny(owOk.get('muted-id'), 'ch-ok');
+  const rows = db
+    .prepare(
+      "SELECT user_id, muted_at, status FROM muted_members WHERE guild_id = 'guild1' ORDER BY user_id",
+    )
+    .all() as { user_id: string; muted_at: number; status: string | null }[];
+  assert.deepEqual(rows, [
+    { user_id: 'user-crash', muted_at: 100, status: 'active' },
+    { user_id: 'user-ok', muted_at: 50, status: 'active' },
+  ]);
+});
+
+// ── reconcile: orphan snapshot detection (V15 defect D, T108) ──
+
+test('reconcile: V15 defect D - truly orphaned snapshot (channel gone from the guild) is deleted', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-active', 10, 'active')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const chLive = makeChannel(ChannelType.GuildText, ow, 'ch-live');
+  // Snapshot of a channel that no longer exists in the guild at all.
+  insertSnapshot(db, 'guild1', 'ch-gone', '0', '0');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [chLive],
+    memberList: [{ id: 'user-active', roleIds: ['muted-id'] }],
+  });
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.equal(result.snapshotsCleaned, 1);
+  assert.deepEqual(result.warnings, []);
+  // The orphan row is gone; the live channel was never snapshotted.
+  assert.equal(getSnapshot(db, 'guild1', 'ch-gone'), undefined);
+});
+
+test('reconcile: V15 defect D - snapshot needed by a tracked active member is kept', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-active', 10, 'active')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  ow.set('muted-id', 0n, MUTE_DENY_ALL);
+  const ch = makeChannel(ChannelType.GuildText, ow, 'ch-live');
+  insertSnapshot(db, 'guild1', ch.id, '0', '0');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch],
+    memberList: [{ id: 'user-active', roleIds: ['muted-id'] }],
+  });
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.equal(result.snapshotsCleaned, 0);
+  // No ambiguous warning: a tracked member depends on the snapshot.
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+});
+
+test('reconcile: V15 defect D - snapshot of an interrupted restore (failed retry) is kept', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-x', 1, 'restoring')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  ow.set('muted-id', 0n, MUTE_DENY_ALL);
+  const ch = makeChannel(ChannelType.GuildText, ow, 'ch-x');
+  insertSnapshot(db, 'guild1', ch.id, '0', '0');
+  // The restore retry fails, so the row and its snapshot must survive.
+  ow.delete = async () => {
+    throw new Error('Missing Permissions');
+  };
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [ch],
+    memberList: [{ id: 'user-x', roleIds: [] }],
+  });
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.snapshotsCleaned, 0);
+  // Only the retry-failure warning; never an ambiguous-snapshot warning.
+  assert.ok(result.warnings.some((w) => w.includes('user-x') && w.includes('Missing Permissions')));
+  assert.ok(!result.warnings.some((w) => w.includes('ambiguous')));
+  // Snapshot preserved for the next retry, row kept as restore_failed.
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+  const row = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-x'")
+    .get() as { status: string } | undefined;
+  assert.equal(row?.status, 'restore_failed');
+});
+
+test('reconcile: V15 defect D - ambiguous snapshot (live channel, no dependent member) is kept with a warning', async () => {
+  const db = makeTestDb();
+  // No tracked member at all: the snapshot's purpose is unknown.
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow, 'ch-live');
+  insertSnapshot(db, 'guild1', ch.id, '0', '0');
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch], memberList: [] });
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  // Kept for safety, never deleted just because the tracking row is absent.
+  assert.equal(result.snapshotsCleaned, 0);
+  assert.ok(
+    result.warnings.some(
+      (w) => w.includes('ambiguous') && w.includes('manual review'),
+    ),
+  );
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+});
+
+test('reconcile: V15 defect D - orphan snapshot cleanup is idempotent across restarts', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const chLive = makeChannel(ChannelType.GuildText, ow, 'ch-live');
+  insertSnapshot(db, 'guild1', 'ch-gone', '0', '0');
+  insertSnapshot(db, 'guild1', chLive.id, '0', '0');
+  const guild = makeGuild({ roles: [mutedRole], channels: [chLive], memberList: [] });
+
+  const first = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(first.snapshotsCleaned, 1);
+  const snapshotsAfterFirst = [
+    getSnapshot(db, 'guild1', 'ch-gone'),
+    getSnapshot(db, 'guild1', chLive.id),
+  ];
+  assert.equal(snapshotsAfterFirst[0], undefined);
+
+  const second = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(second.complete, true);
+  // Nothing left to delete: the pass is idempotent.
+  assert.equal(second.snapshotsCleaned, 0);
+  const snapshotsAfterSecond = [
+    getSnapshot(db, 'guild1', 'ch-gone'),
+    getSnapshot(db, 'guild1', chLive.id),
+  ];
+  assert.deepEqual(snapshotsAfterSecond, snapshotsAfterFirst);
+});
+
+test('reconcile: V15 defect D - mixed categories: orphan deleted, necessary and ambiguous kept', async () => {
+  const db = makeTestDb();
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-active', 10, 'active')",
+  ).run();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow1 = makeOverwritesMock('muted-id');
+  const chNecessary = makeChannel(ChannelType.GuildText, ow1, 'ch-necessary');
+  const chAmbiguous = makeChannel(ChannelType.GuildText, makeOverwritesMock('muted-id'), 'ch-ambiguous');
+  insertSnapshot(db, 'guild1', 'ch-gone', '0', '0');
+  insertSnapshot(db, 'guild1', chNecessary.id, '0', '0');
+  insertSnapshot(db, 'guild1', chAmbiguous.id, '0', '0');
+  const guild = makeGuild({
+    roles: [mutedRole],
+    channels: [chNecessary, chAmbiguous],
+    memberList: [{ id: 'user-active', roleIds: ['muted-id'] }],
+  });
+
+  const result = await reconcileGuildMutedMembers(db, guild);
+  assert.equal(result.complete, true);
+  assert.equal(result.snapshotsCleaned, 1);
+  // A tracked member depends on a snapshot, so no ambiguous warning fires.
+  assert.deepEqual(result.warnings, []);
+  // Orphan gone; both live-channel snapshots kept.
+  assert.equal(getSnapshot(db, 'guild1', 'ch-gone'), undefined);
+  assert.deepEqual(getSnapshot(db, 'guild1', chNecessary.id), { allow: '0', deny: '0' });
+  assert.deepEqual(getSnapshot(db, 'guild1', chAmbiguous.id), { allow: '0', deny: '0' });
 });
 
 // ── cleanupMutedMemberOnLeave (T88, V12 defect B) ─────────────
@@ -2043,6 +2712,93 @@ test('cleanupMutedMemberOnLeave: restore_failed survives a restart and the retry
     if (db.open) db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// V15 T107 — Defect B: repeated GuildMemberRemove events must not corrupt
+// state (duplicate delivery is possible on Discord reconnections).
+// ---------------------------------------------------------------------------
+
+test('cleanupMutedMemberOnLeave: duplicate leave event after a successful cleanup is a safe no-op', async () => {
+  const db = makeTestDb();
+  ensureSchema(db);
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  const alice = makeMember([], 'user-alice');
+  await applyMute(db, guild, alice.member, 'spam');
+  const snapshotBefore = getSnapshot(db, 'guild1', ch.id);
+
+  // First leave event: Alice is the last tracked member, the restore runs.
+  await cleanupMutedMemberOnLeave(db, guild, 'user-alice');
+  assert.equal(ow.get('muted-id'), undefined);
+  const callsAfterFirst = ow.calls.length;
+
+  // Discord redelivers the same GuildMemberRemove event. The tracking row is
+  // already gone, so the second call must not write to Discord, not touch the
+  // snapshots and not throw.
+  await cleanupMutedMemberOnLeave(db, guild, 'user-alice');
+  assert.equal(ow.calls.length, callsAfterFirst);
+  const remaining = db
+    .prepare("SELECT COUNT(*) AS n FROM muted_members WHERE guild_id = 'guild1'")
+    .get() as { n: number };
+  assert.equal(remaining.n, 0);
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), snapshotBefore);
+});
+
+test('cleanupMutedMemberOnLeave: duplicate leave event retries a failed restore and completes it', async () => {
+  const db = makeTestDb();
+  ensureSchema(db);
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  const alice = makeMember([], 'user-alice');
+  await applyMute(db, guild, alice.member, 'spam');
+  const snapshotBefore = getSnapshot(db, 'guild1', ch.id);
+
+  // First leave event: Discord is down mid-restore, the row stays
+  // 'restore_failed' and the original snapshots are untouched.
+  const brokenOw = {
+    cache: {
+      has: () => true,
+      get: () => ({
+        allow: makeBitfield(0n),
+        deny: makeBitfield(PermissionFlagsBits.SendMessages),
+      }),
+    },
+    create: async () => {
+      throw new Error('boom');
+    },
+    edit: async () => {
+      throw new Error('boom');
+    },
+    delete: async () => {
+      throw new Error('boom');
+    },
+  };
+  const brokenCh = { id: ch.id, name: ch.name, type: ch.type, permissionOverwrites: brokenOw };
+  const brokenGuild = makeGuild({ roles: [mutedRole], channels: [brokenCh as never] });
+  await assert.rejects(
+    () => cleanupMutedMemberOnLeave(db, brokenGuild, 'user-alice'),
+    (err: Error) => err.message.includes('boom'),
+  );
+  const failedRow = db
+    .prepare('SELECT status FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .get('guild1', 'user-alice') as { status: string | null } | undefined;
+  assert.equal(failedRow?.status, 'restore_failed');
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), snapshotBefore);
+
+  // Duplicate leave event once Discord recovered: the retry redoes the
+  // restore from the untouched snapshots and completes the unmute.
+  await cleanupMutedMemberOnLeave(db, guild, 'user-alice');
+  const remaining = db
+    .prepare("SELECT COUNT(*) AS n FROM muted_members WHERE guild_id = 'guild1'")
+    .get() as { n: number };
+  assert.equal(remaining.n, 0);
+  assert.equal(ow.get('muted-id'), undefined);
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), snapshotBefore);
 });
 
 // ---------------------------------------------------------------------------
@@ -2562,4 +3318,141 @@ test('concurrency 20: operations in two different guilds run independently (per-
   }
   assert.deepEqual(m1.added, ['muted-id']);
   assert.deepEqual(m2.added, ['muted-id']);
+});
+
+/** OR of every mute-related bit, used to assert full-deny states. */
+function allMuteBits(): bigint {
+  let bits = 0n;
+  for (const bit of Object.values(MUTE_BITS)) bits |= bit;
+  return bits;
+}
+
+test('concurrency 21: cleanup restores and deletes the row; the next reconcile keeps the snapshot as ambiguous, never deletes it', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch], memberList: [] });
+  ow.set('muted-id', 0n, allMuteBits());
+  insertSnapshot(db, 'guild1', ch.id, '0', '0');
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-a', 1, NULL)",
+  ).run();
+
+  // Leave: the single tracked member's overwrite is deleted (zero-result path)
+  // and the row is gone, but the snapshot stays: the channel is still live.
+  await withDeadlockGuard(cleanupMutedMemberOnLeave(db, guild, 'user-a'), 'concurrency 21 cleanup');
+  assert.deepEqual(ow.calls, [{ op: 'delete', id: 'muted-id' }]);
+  assert.equal(ow.get('muted-id'), undefined);
+  const rowAfterCleanup = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-a'")
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterCleanup, undefined);
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+
+  // Reconcile with no muted members left: the snapshot is on a live channel
+  // with no dependent row, so it is kept and flagged, never deleted.
+  const result = await withDeadlockGuard(reconcileGuildMutedMembers(db, guild), 'concurrency 21 reconcile');
+  assert.equal(result.complete, true);
+  assert.equal(result.added, 0);
+  assert.equal(result.removed, 0);
+  assert.equal(result.kept, 0);
+  assert.equal(result.snapshotsCleaned, 0);
+  assert.deepEqual(result.warnings, [
+    '1 snapshot(s) on existing channel(s) kept but no tracked member depends on them (ambiguous); kept for safety, manual review advised',
+  ]);
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+});
+
+test('concurrency 22: channelCreate apply and a concurrent leave cleanup serialize; skipped-channel cleanup leaves the row deletable and the create lands', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch] });
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-a', 1, 'active')",
+  ).run();
+
+  // The channel has no overwrite for the Muted role yet: cleanup skips it
+  // (channel filter on cache.has) and deletes the row without any API call.
+  await withDeadlockGuard(cleanupMutedMemberOnLeave(db, guild, 'user-a'), 'concurrency 22 cleanup');
+  assert.deepEqual(ow.calls, []);
+  const rowAfterCleanup = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-a'")
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterCleanup, undefined);
+
+  // A later channelCreate-style apply creates the overwrite and persists the
+  // pre-mute snapshot, both through the same per-guild queue.
+  const chWithGuild = { ...ch, guild };
+  await withDeadlockGuard(applyMuteOverwriteToChannel(db, chWithGuild as never), 'concurrency 22 create');
+  assert.deepEqual(ow.calls, [{ op: 'create', id: 'muted-id' }]);
+  const entry = ow.get('muted-id');
+  assert.ok(entry);
+  for (const bit of Object.values(MUTE_BITS)) {
+    assert.equal(entry.deny & bit, bit);
+    assert.equal(entry.allow & bit, 0n);
+  }
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+});
+
+test('concurrency 23: Discord error mid-restore marks the row restore_failed; reconcile retries, keeps it flagged, and the queue settles for a successful retry', async () => {
+  const db = makeTestDb();
+  const mutedRole = makeRole({ name: MUTED_ROLE_NAME, id: 'muted-id' });
+  const ow = makeOverwritesMock('muted-id');
+  const ch = makeChannel(ChannelType.GuildText, ow);
+  const guild = makeGuild({ roles: [mutedRole], channels: [ch], memberList: [] });
+  ow.set('muted-id', 0n, allMuteBits());
+  insertSnapshot(db, 'guild1', ch.id, '0', '0');
+  db.prepare(
+    "INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('guild1', 'user-a', 1, 'active')",
+  ).run();
+
+  // Inject a Discord failure on the restore delete: it throws before any
+  // state change, so the denied overwrite stays intact for the retry.
+  const realDelete = ow.delete.bind(ow);
+  let fail = true;
+  ow.delete = async (id: string) => {
+    if (fail) throw new Error('boom');
+    await realDelete(id);
+  };
+
+  await assert.rejects(
+    withDeadlockGuard(cleanupMutedMemberOnLeave(db, guild, 'user-a'), 'concurrency 23 cleanup'),
+    /boom/,
+  );
+  const rowAfterFailure = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-a'")
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterFailure?.status, 'restore_failed');
+  assert.equal(ow.get('muted-id')?.deny, allMuteBits());
+  assert.deepEqual(ow.calls, []);
+
+  // Reconcile retries the interrupted restore through the queue; the retry
+  // fails the same way, so the row is kept flagged, not deleted.
+  const result = await withDeadlockGuard(reconcileGuildMutedMembers(db, guild), 'concurrency 23 reconcile');
+  assert.equal(result.complete, true);
+  assert.equal(result.kept, 1);
+  assert.equal(result.removed, 0);
+  assert.deepEqual(result.warnings, [
+    "member user-a has an interrupted restore (status 'restore_failed'); retry failed (boom); row kept as 'restore_failed' for manual review",
+  ]);
+  const rowAfterReconcile = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-a'")
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterReconcile?.status, 'restore_failed');
+  assert.deepEqual(getSnapshot(db, 'guild1', ch.id), { allow: '0', deny: '0' });
+
+  // Clear the fault and restore the original method: the queue settled and a
+  // plain retry now succeeds, deleting the overwrite and the row.
+  fail = false;
+  ow.delete = realDelete;
+  await withDeadlockGuard(cleanupMutedMemberOnLeave(db, guild, 'user-a'), 'concurrency 23 retry');
+  assert.deepEqual(ow.calls, [{ op: 'delete', id: 'muted-id' }]);
+  assert.equal(ow.get('muted-id'), undefined);
+  const rowAfterRetry = db
+    .prepare("SELECT status FROM muted_members WHERE guild_id = 'guild1' AND user_id = 'user-a'")
+    .get() as { status: string } | undefined;
+  assert.equal(rowAfterRetry, undefined);
 });

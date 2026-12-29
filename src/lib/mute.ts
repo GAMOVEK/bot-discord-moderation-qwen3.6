@@ -733,3 +733,92 @@ async function applyMuteOverwriteToChannelInternal(db: DB, channel: NonThreadGui
   const label = channel.name ?? channel.id;
   verifyMuteOverwrite(overwrites.cache, role.id, label);
 }
+
+/**
+ * V15 Defect C: completes an interrupted mute after a process restart. A row
+ * stuck with status='mutating' means the process died between persisting the
+ * intent and verifying every channel overwrite. This function drives the real
+ * Discord state towards that intent idempotently:
+ * - re-adds the Muted role if the member lost it (e.g. crash before role.add),
+ * - snapshots channel states (INSERT OR IGNORE keeps the earliest snapshot),
+ * - applies MUTE_OVERWRITE only where it is missing or incomplete, skipping
+ *   channels already fully applied by the interrupted run,
+ * - flips the row to 'active' only after every channel verifies.
+ *
+ * On failure the row stays 'mutating' (persistent trace, retried by the next
+ * startup reconciliation). No destructive rollback is attempted here: the
+ * Muted role is shared with other actively muted members, so removing it
+ * could destroy a live mute; completing forward is always safe.
+ *
+ * Known limitation: if the member left the guild during the downtime, the
+ * row cannot be resolved and stays 'mutating' with a warning (member-departure
+ * handling belongs to the leave-cleanup path, V15 Defect B).
+ *
+ * Must be called inside the per-guild queue slot (not re-entrant enqueue).
+ */
+export async function completeInterruptedMuteInternal(
+  db: DB,
+  guild: Guild,
+  userId: string,
+): Promise<void> {
+  const row = db
+    .prepare('SELECT status FROM muted_members WHERE guild_id = ? AND user_id = ?')
+    .get(guild.id, userId) as { status: string | null } | undefined;
+  if (!row || row.status !== 'mutating') return;
+
+  const reason = 'Mute completion after restart';
+  let member: GuildMember;
+  try {
+    member = guild.members.cache.get(userId) ?? (await guild.members.fetch(userId));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot resolve member ${userId} for interrupted mute completion: ${message}`);
+  }
+
+  const role = await ensureMutedRole(guild);
+  if (!member.roles.cache.has(role.id)) {
+    await member.roles.add(role, reason);
+  }
+
+  const types = new Set(MUTE_CHANNEL_TYPES);
+  const channels = Array.from(guild.channels.cache.values())
+    .filter((ch) => types.has(ch.type))
+    .filter((ch): ch is NonThreadGuildBasedChannel => 'permissionOverwrites' in ch);
+  snapshotOverwrites(db, guild, role.id, channels);
+
+  const failures: string[] = [];
+  await applyBatch(channels, async (ch) => {
+    const label = ch.name ?? ch.id;
+    try {
+      const overwrites = ch.permissionOverwrites;
+      if (overwrites.cache.has(role.id)) {
+        try {
+          // Already fully applied by the interrupted run: skip the write.
+          verifyMuteOverwrite(overwrites.cache, role.id, label);
+          return;
+        } catch {
+          // Entry exists but is incomplete: re-apply below.
+          await overwrites.edit(role.id, MUTE_OVERWRITE, { reason });
+        }
+      } else {
+        await overwrites.create(role.id, MUTE_OVERWRITE, { reason });
+      }
+      verifyMuteOverwrite(overwrites.cache, role.id, label);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Mute completion failed on channel ${label}: ${message}`);
+      failures.push(`${label}: ${message}`);
+    }
+  });
+
+  if (failures.length > 0) {
+    // Keep the row as 'mutating': persistent trace for the next startup.
+    throw new Error(
+      `Interrupted mute completion failed on ${failures.length} channel(s): ${failures.join('; ')}`,
+    );
+  }
+  db.prepare("UPDATE muted_members SET status = 'active' WHERE guild_id = ? AND user_id = ?").run(
+    guild.id,
+    userId,
+  );
+}

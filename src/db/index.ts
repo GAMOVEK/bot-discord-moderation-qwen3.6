@@ -131,36 +131,50 @@ function runMigrations(db: DB): number {
   }
 
   // Migration 2 → 3: add 'clear_warnings' to the cases type CHECK constraint.
-  // SQLite cannot ALTER a CHECK constraint, so the table is recreated.
-  // foreign_keys must be OFF around the drop/rename (it cannot be changed
-  // inside a transaction); warnings.case_id is restored by the rename.
+  // SQLite cannot ALTER a CHECK constraint, so the table is rebuilt.
+  // The rebuild runs inside one explicit transaction so a failure at any
+  // step (create/copy/drop/rename) rolls back completely: the old table
+  // and its rows survive and the recorded version stays at 2, making the
+  // migration safely retryable. The foreign_keys pragma must be toggled
+  // outside the transaction (SQLite ignores it inside), and is restored
+  // in a finally block so a failed migration never leaves FKs disabled.
+  // warnings.case_id is restored by the rename.
   if (version < 3) {
     const table = db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cases'")
       .get() as { sql: string } | undefined;
     if (table && !table.sql.includes('clear_warnings')) {
       db.pragma('foreign_keys = OFF');
-      db.exec(`
-        CREATE TABLE cases_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          guild_id TEXT NOT NULL,
-          type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'clear_warnings', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
-          user_id TEXT NOT NULL,
-          moderator_id TEXT NOT NULL,
-          channel_id TEXT,
-          reason TEXT,
-          duration_s INTEGER,
-          created_at INTEGER NOT NULL
-        );
-        INSERT INTO cases_new SELECT id, guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at FROM cases;
-        DROP TABLE cases;
-        ALTER TABLE cases_new RENAME TO cases;
-        CREATE INDEX IF NOT EXISTS idx_cases_guild ON cases (guild_id, id);
-        CREATE INDEX IF NOT EXISTS idx_cases_user ON cases (guild_id, user_id);
-        CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (guild_id, type);
-        CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
-      `);
-      db.pragma('foreign_keys = ON');
+      try {
+        db.transaction(() => {
+          // Recovery: an earlier non-atomic rebuild interrupted mid-way may
+          // have left the temp table behind. Drop it before re-creating so
+          // CREATE TABLE cannot fail on the stale artifact.
+          db.exec('DROP TABLE IF EXISTS cases_new');
+          db.exec(`
+            CREATE TABLE cases_new (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              guild_id TEXT NOT NULL,
+              type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'clear_warnings', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
+              user_id TEXT NOT NULL,
+              moderator_id TEXT NOT NULL,
+              channel_id TEXT,
+              reason TEXT,
+              duration_s INTEGER,
+              created_at INTEGER NOT NULL
+            );
+            INSERT INTO cases_new SELECT id, guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at FROM cases;
+            DROP TABLE cases;
+            ALTER TABLE cases_new RENAME TO cases;
+            CREATE INDEX IF NOT EXISTS idx_cases_guild ON cases (guild_id, id);
+            CREATE INDEX IF NOT EXISTS idx_cases_user ON cases (guild_id, user_id);
+            CREATE INDEX IF NOT EXISTS idx_cases_type ON cases (guild_id, type);
+            CREATE INDEX IF NOT EXISTS idx_cases_created_at ON cases (guild_id, created_at);
+          `);
+        })();
+      } finally {
+        db.pragma('foreign_keys = ON');
+      }
     }
   }
 
@@ -241,20 +255,35 @@ function runMigrations(db: DB): number {
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'muted_members'")
       .get() as { sql: string } | undefined;
     if (table && !table.sql.includes('mutating')) {
+      // The rebuild runs inside one explicit transaction so a failure at any
+      // step (create/copy/drop/rename) rolls back completely: the old table
+      // and its rows survive and the recorded version stays at 8, making the
+      // migration safely retryable. The foreign_keys pragma must be toggled
+      // outside the transaction (SQLite ignores it inside), and is restored
+      // in a finally block so a failed migration never leaves FKs disabled.
       db.pragma('foreign_keys = OFF');
-      db.exec(`
-        CREATE TABLE muted_members_new (
-          guild_id TEXT NOT NULL,
-          user_id TEXT NOT NULL,
-          muted_at INTEGER NOT NULL,
-          status TEXT CHECK (status IS NULL OR status IN ('active', 'mutating', 'restoring', 'restore_failed', 'rollback_failed')),
-          PRIMARY KEY (guild_id, user_id)
-        );
-        INSERT INTO muted_members_new SELECT guild_id, user_id, muted_at, status FROM muted_members;
-        DROP TABLE muted_members;
-        ALTER TABLE muted_members_new RENAME TO muted_members;
-      `);
-      db.pragma('foreign_keys = ON');
+      try {
+        db.transaction(() => {
+          // Recovery: an earlier non-atomic rebuild interrupted mid-way may
+          // have left the temp table behind. Drop it before re-creating so
+          // CREATE TABLE cannot fail on the stale artifact.
+          db.exec('DROP TABLE IF EXISTS muted_members_new');
+          db.exec(`
+            CREATE TABLE muted_members_new (
+              guild_id TEXT NOT NULL,
+              user_id TEXT NOT NULL,
+              muted_at INTEGER NOT NULL,
+              status TEXT CHECK (status IS NULL OR status IN ('active', 'mutating', 'restoring', 'restore_failed', 'rollback_failed')),
+              PRIMARY KEY (guild_id, user_id)
+            );
+            INSERT INTO muted_members_new SELECT guild_id, user_id, muted_at, status FROM muted_members;
+            DROP TABLE muted_members;
+            ALTER TABLE muted_members_new RENAME TO muted_members;
+          `);
+        })();
+      } finally {
+        db.pragma('foreign_keys = ON');
+      }
     }
   }
 

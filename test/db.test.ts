@@ -779,6 +779,470 @@ test('runMigrations: 8→9 rebuilds muted_members with status CHECK constraint (
   db.close();
 });
 
+// ── v8→v9 migration fault injection (V15 T104) ─────────────────────
+
+function createV8Db(extraRows: [string, string, number, string | null][] = []): Database.Database {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE muted_members (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      muted_at INTEGER NOT NULL,
+      status TEXT,
+      PRIMARY KEY (guild_id, user_id)
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (8, ?)').run(Date.now());
+  const seed: [string, string, number, string | null][] = [
+    ['g1', 'u1', 100, null],
+    ['g1', 'u2', 200, 'active'],
+    ['g1', 'u3', 300, 'rollback_failed'],
+    ...extraRows,
+  ];
+  const insert = db.prepare('INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES (?, ?, ?, ?)');
+  for (const [g, u, at, s] of seed) insert.run(g, u, at, s);
+  return db;
+}
+
+/**
+ * Patches db.exec to throw when the SQL matches the given pattern, simulating
+ * a failure at that migration step. Returns a function restoring the original.
+ */
+function injectExecFailure(db: Database.Database, match: RegExp): () => void {
+  const own = Object.getOwnPropertyDescriptor(db, 'exec');
+  const original = db.exec;
+  (db as any).exec = (sql: string) => {
+    if (match.test(sql)) throw new Error(`injected failure at ${match}`);
+    // better-sqlite3's exec relies on `this` (this[cppdb]), so re-bind it.
+    return original.call(db, sql);
+  };
+  return () => {
+    if (own) Object.defineProperty(db, 'exec', own);
+    else delete (db as any).exec;
+  };
+}
+
+const V8_BASE_ROWS = [
+  { user_id: 'u1', muted_at: 100, status: null },
+  { user_id: 'u2', muted_at: 200, status: 'active' },
+  { user_id: 'u3', muted_at: 300, status: 'rollback_failed' },
+];
+
+/** Asserts the pre-migration state survived a failed/rolled-back migration. */
+function assertV8StateIntact(
+  db: Database.Database,
+  expectedRows: { user_id: string; muted_at: number; status: string | null }[],
+): void {
+  const table = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'muted_members'")
+    .get() as { sql: string };
+  assert.ok(!table.sql.includes('mutating'), 'old v8 DDL must survive the failed migration');
+  const artifact = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'muted_members_new'")
+    .get();
+  assert.equal(artifact, undefined, 'temp table must not survive a rolled-back migration');
+  const rows = db.prepare('SELECT user_id, muted_at, status FROM muted_members ORDER BY user_id').all();
+  assert.deepEqual(rows, expectedRows);
+  const version = db.prepare('SELECT MAX(version) AS v FROM migrations').get() as { v: number };
+  assert.equal(version.v, 8, 'recorded version must stay at 8 after a failed migration');
+  assert.equal(db.pragma('foreign_keys', { simple: true }), 1, 'foreign_keys must be restored even on failure');
+}
+
+test('v8→v9 fault injection: failure during CREATE TABLE muted_members_new leaves the old table intact', () => {
+  const db = createV8Db();
+  const restore = injectExecFailure(db, /CREATE TABLE muted_members_new/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV8StateIntact(db, V8_BASE_ROWS);
+  db.close();
+});
+
+test('v8→v9 fault injection: CHECK violation during data copy rolls back the whole migration', () => {
+  const db = createV8Db([['g1', 'bad', 400, 'garbage']]);
+  const allRows = [...V8_BASE_ROWS, { user_id: 'bad', muted_at: 400, status: 'garbage' }].sort((a, b) =>
+    a.user_id < b.user_id ? -1 : 1,
+  );
+  // The invalid pre-v9 status violates the new CHECK constraint mid-copy.
+  assert.throws(() => ensureSchema(db), /CHECK/i);
+  assertV8StateIntact(db, allRows);
+  // Retry fails again while the invalid row is still present.
+  assert.throws(() => ensureSchema(db), /CHECK/i);
+  // Once the invalid row is removed, the migration completes.
+  db.prepare("DELETE FROM muted_members WHERE user_id = 'bad'").run();
+  assert.equal(ensureSchema(db), 9);
+  const rows = db.prepare('SELECT user_id, muted_at, status FROM muted_members ORDER BY user_id').all();
+  assert.deepEqual(rows, V8_BASE_ROWS);
+  db.close();
+});
+
+test('v8→v9 fault injection: failure at DROP TABLE muted_members rolls back completely', () => {
+  const db = createV8Db();
+  const restore = injectExecFailure(db, /DROP TABLE muted_members;/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV8StateIntact(db, V8_BASE_ROWS);
+  db.close();
+});
+
+test('v8→v9 fault injection: failure at ALTER TABLE RENAME rolls back completely', () => {
+  const db = createV8Db();
+  const restore = injectExecFailure(db, /ALTER TABLE muted_members_new RENAME/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV8StateIntact(db, V8_BASE_ROWS);
+  db.close();
+});
+
+test('v8→v9 recovery: interrupted migration leaving a stale muted_members_new is recovered on reopen', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbtest-v89-'));
+  const file = join(dir, 'crash.db');
+  // Simulate a crash mid-migration on a file-backed DB: v8 schema plus a
+  // leftover temp table from the interrupted rebuild.
+  const db = new Database(file);
+  db.exec(`
+    CREATE TABLE muted_members (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      muted_at INTEGER NOT NULL,
+      status TEXT,
+      PRIMARY KEY (guild_id, user_id)
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+    CREATE TABLE muted_members_new (junk TEXT);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (8, ?)').run(Date.now());
+  db.prepare("INSERT INTO muted_members (guild_id, user_id, muted_at, status) VALUES ('g1', 'u1', 100, 'active')").run();
+  db.prepare("INSERT INTO muted_members_new (junk) VALUES ('stale')").run();
+  db.close();
+
+  const reopened = new Database(file);
+  assert.equal(ensureSchema(reopened), 9);
+  const artifact = reopened.prepare("SELECT name FROM sqlite_master WHERE name = 'muted_members_new'").get();
+  assert.equal(artifact, undefined, 'stale temp table must be dropped by the recovery');
+  const table = reopened
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'muted_members'")
+    .get() as { sql: string };
+  assert.ok(table.sql.includes('mutating'));
+  const rows = reopened.prepare('SELECT user_id, muted_at, status FROM muted_members').all();
+  assert.deepEqual(rows, [{ user_id: 'u1', muted_at: 100, status: 'active' }]);
+  reopened.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('v8→v9 fault injection: migration completes successfully on retry after a failed attempt', () => {
+  const db = createV8Db();
+  const restore = injectExecFailure(db, /CREATE TABLE muted_members_new/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  // The retry must succeed: transaction rollback left a clean v8 state.
+  assert.equal(ensureSchema(db), 9);
+  const rows = db.prepare('SELECT user_id, muted_at, status FROM muted_members ORDER BY user_id').all();
+  assert.deepEqual(rows, V8_BASE_ROWS);
+  const version = db.prepare('SELECT MAX(version) AS v FROM migrations').get() as { v: number };
+  assert.equal(version.v, 9);
+  db.close();
+});
+
+test('v8→v9 recovery: stale muted_members_new artifact is dropped before the rebuild', () => {
+  const db = createV8Db();
+  // An interrupted non-atomic rebuild may have left the temp table behind.
+  db.exec('CREATE TABLE muted_members_new (junk TEXT)');
+  db.prepare("INSERT INTO muted_members_new (junk) VALUES ('stale')").run();
+  assert.equal(ensureSchema(db), 9);
+  const artifact = db.prepare("SELECT name FROM sqlite_master WHERE name = 'muted_members_new'").get();
+  assert.equal(artifact, undefined, 'stale artifact must be gone after the migration');
+  const rows = db.prepare('SELECT user_id, muted_at, status FROM muted_members ORDER BY user_id').all();
+  assert.deepEqual(rows, V8_BASE_ROWS);
+  db.close();
+});
+
+test('v8→v9 fault injection: all rows and values are preserved exactly across guilds after migration', () => {
+  const db = createV8Db([
+    ['g2', 'u1', 50, 'active'],
+    ['g2', 'u2', 60, null],
+    ['g3', 'u9', 70, 'rollback_failed'],
+  ]);
+  assert.equal(ensureSchema(db), 9);
+  const rows = db
+    .prepare('SELECT guild_id, user_id, muted_at, status FROM muted_members ORDER BY guild_id, user_id')
+    .all();
+  assert.deepEqual(rows, [
+    { guild_id: 'g1', user_id: 'u1', muted_at: 100, status: null },
+    { guild_id: 'g1', user_id: 'u2', muted_at: 200, status: 'active' },
+    { guild_id: 'g1', user_id: 'u3', muted_at: 300, status: 'rollback_failed' },
+    { guild_id: 'g2', user_id: 'u1', muted_at: 50, status: 'active' },
+    { guild_id: 'g2', user_id: 'u2', muted_at: 60, status: null },
+    { guild_id: 'g3', user_id: 'u9', muted_at: 70, status: 'rollback_failed' },
+  ]);
+  db.close();
+});
+
+// ── v2→v3 migration fault injection (V15 T113) ─────────────────────
+
+interface V2CaseSeed {
+  guild_id: string;
+  type: string;
+  user_id: string;
+  moderator_id: string;
+  channel_id: string | null;
+  reason: string | null;
+  duration_s: number | null;
+  created_at: number;
+}
+
+type V2CaseRow = V2CaseSeed & { id: number };
+
+/** Builds a minimal v2 database: cases without 'clear_warnings' in the CHECK. */
+function createV2Db(extraCases: V2CaseSeed[] = []): Database.Database {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      channel_id TEXT,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE warnings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      case_id INTEGER NOT NULL UNIQUE REFERENCES cases (id),
+      reason TEXT,
+      created_at INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (2, ?)').run(Date.now());
+  const insert = db.prepare(
+    'INSERT INTO cases (guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const seed: V2CaseSeed[] = [
+    { guild_id: 'g1', type: 'ban', user_id: 'u1', moderator_id: 'm1', channel_id: 'c1', reason: 'spam', duration_s: null, created_at: 100 },
+    { guild_id: 'g1', type: 'warn', user_id: 'u2', moderator_id: 'm1', channel_id: null, reason: null, duration_s: null, created_at: 200 },
+    { guild_id: 'g2', type: 'timeout', user_id: 'u3', moderator_id: 'm2', channel_id: null, reason: 'flip', duration_s: 600, created_at: 300 },
+    ...extraCases,
+  ];
+  for (const c of seed) {
+    insert.run(c.guild_id, c.type, c.user_id, c.moderator_id, c.channel_id, c.reason, c.duration_s, c.created_at);
+  }
+  // Warnings referencing the first two cases (FK children of cases).
+  db.prepare('INSERT INTO warnings (guild_id, user_id, case_id, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run('g1', 'u1', 1, 'warned', 150);
+  db.prepare('INSERT INTO warnings (guild_id, user_id, case_id, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run('g1', 'u2', 2, null, 250);
+  return db;
+}
+
+const V2_BASE_CASES: V2CaseRow[] = [
+  { id: 1, guild_id: 'g1', type: 'ban', user_id: 'u1', moderator_id: 'm1', channel_id: 'c1', reason: 'spam', duration_s: null, created_at: 100 },
+  { id: 2, guild_id: 'g1', type: 'warn', user_id: 'u2', moderator_id: 'm1', channel_id: null, reason: null, duration_s: null, created_at: 200 },
+  { id: 3, guild_id: 'g2', type: 'timeout', user_id: 'u3', moderator_id: 'm2', channel_id: null, reason: 'flip', duration_s: 600, created_at: 300 },
+];
+
+/** Asserts the pre-migration state survived a failed/rolled-back migration. */
+function assertV2StateIntact(db: Database.Database, expectedCases: V2CaseRow[]): void {
+  const table = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cases'")
+    .get() as { sql: string };
+  assert.ok(!table.sql.includes('clear_warnings'), 'old v2 DDL must survive the failed migration');
+  const artifact = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cases_new'")
+    .get();
+  assert.equal(artifact, undefined, 'temp table must not survive a rolled-back migration');
+  const cases = db
+    .prepare('SELECT id, guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at FROM cases ORDER BY id')
+    .all();
+  assert.deepEqual(cases, expectedCases);
+  const warnings = db.prepare('SELECT guild_id, user_id, case_id, active FROM warnings ORDER BY id').all();
+  assert.deepEqual(warnings, [
+    { guild_id: 'g1', user_id: 'u1', case_id: 1, active: 1 },
+    { guild_id: 'g1', user_id: 'u2', case_id: 2, active: 1 },
+  ]);
+  const version = db.prepare('SELECT MAX(version) AS v FROM migrations').get() as { v: number };
+  assert.equal(version.v, 2, 'recorded version must stay at 2 after a failed migration');
+  assert.equal(db.pragma('foreign_keys', { simple: true }), 1, 'foreign_keys must be restored even on failure');
+}
+
+test('v2→v3 fault injection: failure during CREATE TABLE cases_new leaves the old table intact', () => {
+  const db = createV2Db();
+  const restore = injectExecFailure(db, /CREATE TABLE cases_new/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV2StateIntact(db, V2_BASE_CASES);
+  db.close();
+});
+
+test('v2→v3 fault injection: failure during the data copy (INSERT INTO cases_new) rolls back the whole migration', () => {
+  const db = createV2Db();
+  const restore = injectExecFailure(db, /INSERT INTO cases_new/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV2StateIntact(db, V2_BASE_CASES);
+  db.close();
+});
+
+test('v2→v3 fault injection: failure at DROP TABLE cases rolls back completely', () => {
+  const db = createV2Db();
+  const restore = injectExecFailure(db, /DROP TABLE cases;/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV2StateIntact(db, V2_BASE_CASES);
+  db.close();
+});
+
+test('v2→v3 fault injection: failure at ALTER TABLE RENAME rolls back completely', () => {
+  const db = createV2Db();
+  const restore = injectExecFailure(db, /ALTER TABLE cases_new RENAME/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  assertV2StateIntact(db, V2_BASE_CASES);
+  db.close();
+});
+
+test('v2→v3 recovery: stale cases_new artifact is dropped before the rebuild', () => {
+  const db = createV2Db();
+  // An interrupted non-atomic rebuild may have left the temp table behind.
+  db.exec('CREATE TABLE cases_new (junk TEXT)');
+  db.prepare("INSERT INTO cases_new (junk) VALUES ('stale')").run();
+  assert.equal(ensureSchema(db), 9);
+  const artifact = db.prepare("SELECT name FROM sqlite_master WHERE name = 'cases_new'").get();
+  assert.equal(artifact, undefined, 'stale artifact must be gone after the migration');
+  const cases = db.prepare('SELECT id, guild_id, type, user_id FROM cases ORDER BY id').all();
+  assert.deepEqual(cases, V2_BASE_CASES.map(({ id, guild_id, type, user_id }) => ({ id, guild_id, type, user_id })));
+  db.close();
+});
+
+test('v2→v3 recovery: interrupted migration leaving a stale cases_new is recovered on reopen', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbtest-v23-'));
+  const file = join(dir, 'crash.db');
+  // Simulate a crash mid-migration on a file-backed DB: v2 schema plus a
+  // leftover temp table from the interrupted rebuild.
+  const db = new Database(file);
+  db.exec(`
+    CREATE TABLE cases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('ban', 'kick', 'timeout', 'untimeout', 'mute', 'unmute', 'warn', 'clear', 'automod_timeout', 'automod_kick', 'automod_ban', 'automod_delete')),
+      user_id TEXT NOT NULL,
+      moderator_id TEXT NOT NULL,
+      channel_id TEXT,
+      reason TEXT,
+      duration_s INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+    CREATE TABLE cases_new (junk TEXT);
+  `);
+  db.prepare('INSERT INTO migrations (version, applied_at) VALUES (2, ?)').run(Date.now());
+  db.prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, created_at) VALUES ('g1', 'ban', 'u1', 'm1', 100)").run();
+  db.prepare("INSERT INTO cases_new (junk) VALUES ('stale')").run();
+  db.close();
+
+  const reopened = new Database(file);
+  assert.equal(ensureSchema(reopened), 9);
+  const artifact = reopened.prepare("SELECT name FROM sqlite_master WHERE name = 'cases_new'").get();
+  assert.equal(artifact, undefined, 'stale temp table must be dropped by the recovery');
+  const table = reopened
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cases'")
+    .get() as { sql: string };
+  assert.ok(table.sql.includes('clear_warnings'));
+  const rows = reopened.prepare('SELECT id, guild_id, type, user_id FROM cases').all();
+  assert.deepEqual(rows, [{ id: 1, guild_id: 'g1', type: 'ban', user_id: 'u1' }]);
+  reopened.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('v2→v3 fault injection: migration completes successfully on retry after a failed attempt', () => {
+  const db = createV2Db();
+  const restore = injectExecFailure(db, /CREATE TABLE cases_new/);
+  try {
+    assert.throws(() => ensureSchema(db), /injected failure/);
+  } finally {
+    restore();
+  }
+  // The retry must succeed: transaction rollback left a clean v2 state.
+  assert.equal(ensureSchema(db), 9);
+  const cases = db.prepare('SELECT id, guild_id, type, user_id, created_at FROM cases ORDER BY id').all();
+  assert.deepEqual(
+    cases,
+    V2_BASE_CASES.map(({ id, guild_id, type, user_id, created_at }) => ({ id, guild_id, type, user_id, created_at })),
+  );
+  const version = db.prepare('SELECT MAX(version) AS v FROM migrations').get() as { v: number };
+  assert.equal(version.v, 9);
+  db.close();
+});
+
+test('v2→v3 fault injection: all rows and values are preserved exactly across guilds after migration', () => {
+  const db = createV2Db([
+    { guild_id: 'g2', type: 'kick', user_id: 'u4', moderator_id: 'm1', channel_id: null, reason: null, duration_s: null, created_at: 400 },
+    { guild_id: 'g3', type: 'mute', user_id: 'u5', moderator_id: 'm3', channel_id: 'c3', reason: 'noise', duration_s: null, created_at: 500 },
+  ]);
+  assert.equal(ensureSchema(db), 9);
+  const cases = db
+    .prepare('SELECT id, guild_id, type, user_id, moderator_id, channel_id, reason, duration_s, created_at FROM cases ORDER BY id')
+    .all();
+  assert.deepEqual(cases, [
+    ...V2_BASE_CASES,
+    { id: 4, guild_id: 'g2', type: 'kick', user_id: 'u4', moderator_id: 'm1', channel_id: null, reason: null, duration_s: null, created_at: 400 },
+    { id: 5, guild_id: 'g3', type: 'mute', user_id: 'u5', moderator_id: 'm3', channel_id: 'c3', reason: 'noise', duration_s: null, created_at: 500 },
+  ]);
+  // All four indexes are recreated on the rebuilt table.
+  const indexes = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_cases_%' ORDER BY name")
+    .all() as { name: string }[];
+  assert.deepEqual(indexes.map((i) => i.name), [
+    'idx_cases_created_at',
+    'idx_cases_guild',
+    'idx_cases_type',
+    'idx_cases_user',
+  ]);
+  // Warnings rows survive and FK enforcement is active again.
+  const warnings = db.prepare('SELECT guild_id, user_id, case_id, active FROM warnings ORDER BY id').all();
+  assert.deepEqual(warnings, [
+    { guild_id: 'g1', user_id: 'u1', case_id: 1, active: 1 },
+    { guild_id: 'g1', user_id: 'u2', case_id: 2, active: 1 },
+  ]);
+  assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
+  assert.throws(() => {
+    db.prepare('INSERT INTO warnings (guild_id, user_id, case_id, created_at, active) VALUES (?, ?, ?, ?, 1)').run('g1', 'u9', 9999, 600);
+  }, /FOREIGN KEY/i);
+  // The rebuilt CHECK accepts 'clear_warnings' and still rejects unknown types.
+  db.prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, created_at) VALUES ('g1', 'clear_warnings', 'u1', 'm1', 700)").run();
+  assert.throws(() => {
+    db.prepare("INSERT INTO cases (guild_id, type, user_id, moderator_id, created_at) VALUES ('g1', 'bogus', 'u1', 'm1', 800)").run();
+  }, /CHECK/i);
+  db.close();
+});
+
 // ── Vacuum, data preservation and CHECK constraints (T38) ───────────
 
 test('openDatabase enables incremental vacuum mode (auto_vacuum=2)', () => {
