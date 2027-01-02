@@ -1,4 +1,4 @@
-import { Events } from 'discord.js';
+import { Events, PermissionFlagsBits } from 'discord.js';
 import type { Client } from 'discord.js';
 import type { AutomodConfig } from '../config.js';
 import { SpamGuardRegistry } from '../lib/automod.js';
@@ -6,11 +6,19 @@ import type { ModerationStore } from '../lib/db.js';
 import { sendModlog } from '../lib/modlog.js';
 
 const AUTOMOD_REASON = 'Spam automatique : trop de messages dans un court intervalle de temps.';
+// Staff members should be handled manually, never timed out by automatic anti-spam.
+const STAFF_PERMISSIONS = [
+  PermissionFlagsBits.ModerateMembers,
+  PermissionFlagsBits.KickMembers,
+  PermissionFlagsBits.BanMembers,
+  PermissionFlagsBits.ManageMessages,
+];
 
 /**
  * Automatic anti-spam: count each member's messages in a sliding window; when the
  * threshold is hit, time the member out, record an 'automod_timeout' case and log it.
- * Members the bot cannot moderate are skipped (no case is recorded for them).
+ * Bots, webhooks, staff and members the bot cannot moderate are skipped (no case is
+ * recorded for them).
  */
 export function registerAutomodEvents(client: Client, store: ModerationStore, config: AutomodConfig): void {
   const guards = new SpamGuardRegistry({ windowMs: config.windowMs, maxMessages: config.maxMessages });
@@ -22,7 +30,9 @@ export function registerAutomodEvents(client: Client, store: ModerationStore, co
       if (guild === null) return;
 
       const member = message.member ?? (await guild.members.fetch(message.author.id).catch(() => null));
-      if (member === null || !member.moderatable) return;
+      if (member === null) return;
+      if (member.permissions.any(STAFF_PERMISSIONS)) return;
+      if (!member.moderatable) return;
 
       const guard = guards.get(`${guild.id}:${member.id}`);
       if (!guard.record(Date.now())) return;

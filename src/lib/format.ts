@@ -23,15 +23,28 @@ export function formatDuration(ms: number): string {
 
 /**
  * Escape Discord markdown special characters so user text cannot forge formatting,
- * links (`[x](url)`) or mentions (`<@id>`, `<#id>`).
+ * links (`[x](url)`), mentions (`<@id>`, `<#id>`) or extra lines. Backslashes are
+ * escaped first so an attacker cannot use them to cancel our escapes.
  */
 export function escapeMarkdown(text: string): string {
-  return text.replace(/[*_~`|><[\]]/g, '\\$&');
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n?|\n/g, ' ')
+    .replace(/[*_~`|><[\]]/g, '\\$&');
 }
 
-/** Cut text to `max` characters, appending an ellipsis when truncated. */
+/** Cut text to `max` characters, appending an ellipsis when truncated. Never splits a surrogate pair. */
 export function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  if (text.length <= max) return text;
+  if (max <= 0) return '';
+  let cut = text.slice(0, max - 1);
+  if (cut.length > 0) {
+    const lastCodeUnit = cut.charCodeAt(cut.length - 1);
+    if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+      cut = cut.slice(0, -1);
+    }
+  }
+  return `${cut}…`;
 }
 
 /** Discord dynamic timestamp (e.g. "<t:1765922400:F>"), rendered in each viewer's timezone. */

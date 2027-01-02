@@ -1,7 +1,14 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { LIMITS } from '../config.js';
 import type { BotCommand } from './types.js';
-import { requireGuild, requireTextChannel, safeReply } from './shared.js';
+import {
+  normalizeReason,
+  requireBotChannelPermissions,
+  requireChannelPermission,
+  requireGuild,
+  requireTextChannel,
+  safeReply,
+} from './shared.js';
 
 const builder = new SlashCommandBuilder()
   .setName('slowmode')
@@ -26,15 +33,27 @@ const builder = new SlashCommandBuilder()
 
 export const slowmodeCommand: BotCommand = {
   builder,
+  requiredMemberPermission: PermissionFlagsBits.ManageChannels,
   async execute(interaction): Promise<void> {
     const guild = await requireGuild(interaction);
     if (guild === null) return;
 
     const channel = await requireTextChannel(interaction);
     if (channel === null) return;
+    if (!(await requireChannelPermission(interaction, channel, PermissionFlagsBits.ManageChannels))) return;
+    if (
+      !(await requireBotChannelPermissions(
+        interaction,
+        channel,
+        [PermissionFlagsBits.ManageChannels],
+        'Je ne peux pas régler le slowmode de ce salon : vérifie mes permissions (Gérer les salons).',
+      ))
+    ) {
+      return;
+    }
 
     const seconds = interaction.options.getInteger('secondes', true);
-    const reason = interaction.options.getString('raison');
+    const reason = normalizeReason(interaction.options.getString('raison'));
 
     await channel.setRateLimitPerUser(seconds, reason ?? undefined);
 

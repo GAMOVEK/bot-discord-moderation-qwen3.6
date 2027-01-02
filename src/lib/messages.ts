@@ -13,13 +13,15 @@ export interface PurgeResult {
   fetched: number;
   /** Number of messages actually deleted. */
   deleted: number;
+  /** Number of pinned messages preserved by the purge. */
+  skippedPinned: number;
 }
 
 /**
  * Delete up to `limit` recent messages of a text channel, optionally only from one
- * author. Messages older than 14 days and pinned ones cannot go through the bulk
- * endpoint, so they are deleted one by one; the rest are bulk-deleted in chunks of
- * at most 100 ids (Discord API limit).
+ * author. Pinned messages are preserved. Messages older than 14 days cannot go
+ * through the bulk endpoint, so they are deleted one by one; the rest are
+ * bulk-deleted in chunks of at most 100 ids (Discord API limit).
  */
 export async function purgeMessages(channel: TextChannel, options: PurgeOptions): Promise<PurgeResult> {
   const limit = Math.min(Math.max(1, Math.floor(options.limit)), LIMITS.maxBulkDelete);
@@ -29,13 +31,15 @@ export async function purgeMessages(channel: TextChannel, options: PurgeOptions)
   if (options.authorId !== undefined) {
     candidates = candidates.filter(message => message.author.id === options.authorId);
   }
-  if (candidates.length === 0) {
-    return { fetched: fetched.size, deleted: 0 };
+  const skippedPinned = candidates.filter(message => message.pinned).length;
+  const deletable = candidates.filter(message => !message.pinned);
+  if (deletable.length === 0) {
+    return { fetched: fetched.size, deleted: 0, skippedPinned };
   }
 
   const cutoff = Date.now() - LIMITS.bulkDeleteMaxAgeMs;
-  const bulkable = candidates.filter(message => !message.pinned && message.createdTimestamp >= cutoff);
-  const singles = candidates.filter(message => message.pinned || message.createdTimestamp < cutoff);
+  const bulkable = deletable.filter(message => message.createdTimestamp >= cutoff);
+  const singles = deletable.filter(message => message.createdTimestamp < cutoff);
 
   let deleted = 0;
   for (let i = 0; i < bulkable.length; i += LIMITS.maxBulkDelete) {
@@ -51,5 +55,5 @@ export async function purgeMessages(channel: TextChannel, options: PurgeOptions)
       // The message is already gone (deleted by someone else); nothing to do.
     }
   }
-  return { fetched: fetched.size, deleted };
+  return { fetched: fetched.size, deleted, skippedPinned };
 }

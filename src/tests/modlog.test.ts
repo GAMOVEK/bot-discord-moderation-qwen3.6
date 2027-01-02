@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildModlogEmbed, type ModlogInput } from '../lib/modlog.js';
+import { ChannelType } from 'discord.js';
+import type { Guild } from 'discord.js';
+import { ModerationStore } from '../lib/db.js';
+import { buildModlogEmbed, resolveModlogChannel, type ModlogInput } from '../lib/modlog.js';
 
 const baseInput: ModlogInput = {
   kind: 'warn',
@@ -54,4 +57,31 @@ test('buildModlogEmbed truncates long reasons', () => {
   const description = json.description ?? '';
   assert.ok(description.includes('…'));
   assert.ok(description.length < 700);
+});
+
+test('resolveModlogChannel never falls back to the system channel', () => {
+  const store = new ModerationStore(':memory:');
+  try {
+    const systemChannel = { id: 'system', type: ChannelType.GuildText };
+    const guild = {
+      id: 'guild-1',
+      systemChannel,
+      channels: { cache: new Map() },
+    } as unknown as Guild;
+    assert.equal(resolveModlogChannel(guild, store), null);
+
+    store.setModlogChannel('guild-1', 'missing');
+    assert.equal(resolveModlogChannel(guild, store), null);
+
+    const logChannel = { id: 'log', type: ChannelType.GuildText };
+    const guildWithLog = {
+      id: 'guild-1',
+      systemChannel,
+      channels: { cache: new Map([['log', logChannel]]) },
+    } as unknown as Guild;
+    store.setModlogChannel('guild-1', 'log');
+    assert.equal(resolveModlogChannel(guildWithLog, store), logChannel);
+  } finally {
+    store.close();
+  }
 });

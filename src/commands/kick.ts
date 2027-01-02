@@ -1,7 +1,8 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { escapeMarkdown } from '../lib/format.js';
 import { checkCanActOn } from '../lib/guards.js';
 import type { BotCommand } from './types.js';
-import { fetchMember, requireGuild, safeReply, sendModlog } from './shared.js';
+import { fetchMember, normalizeReason, requireGuild, safeReply, sendModlog, toMemberInfo } from './shared.js';
 
 const builder = new SlashCommandBuilder()
   .setName('kick')
@@ -21,12 +22,13 @@ const builder = new SlashCommandBuilder()
 
 export const kickCommand: BotCommand = {
   builder,
+  requiredMemberPermission: PermissionFlagsBits.KickMembers,
   async execute(interaction, deps): Promise<void> {
     const guild = await requireGuild(interaction);
     if (guild === null) return;
 
     const targetUser = interaction.options.getUser('membre', true);
-    const reason = interaction.options.getString('raison');
+    const reason = normalizeReason(interaction.options.getString('raison'));
 
     const target = await fetchMember(guild, targetUser.id);
     if (target === null) {
@@ -40,17 +42,17 @@ export const kickCommand: BotCommand = {
       return;
     }
 
-    const refusal = checkCanActOn(
-      { id: executor.id, topRolePosition: executor.roles.highest.position },
-      { id: target.id, topRolePosition: target.roles.highest.position },
-    );
+    const refusal = checkCanActOn(toMemberInfo(executor, guild), toMemberInfo(target, guild));
     if (refusal !== null) {
       await safeReply(interaction, refusal);
       return;
     }
 
     if (!target.kickable) {
-      await safeReply(interaction, `Je ne peux pas expulser ${target.displayName} : vérifie mes permissions et la hiérarchie des rôles.`);
+      await safeReply(
+        interaction,
+        `Je ne peux pas expulser ${escapeMarkdown(target.displayName)} : vérifie mes permissions et la hiérarchie des rôles.`,
+      );
       return;
     }
 
@@ -73,6 +75,6 @@ export const kickCommand: BotCommand = {
       occurredAt: new Date(caseRecord.createdAt),
     });
 
-    await safeReply(interaction, `✅ ${target.displayName} a été expulsé du serveur.`);
+    await safeReply(interaction, `✅ ${escapeMarkdown(target.displayName)} a été expulsé du serveur.`);
   },
 };

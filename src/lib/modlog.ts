@@ -65,26 +65,27 @@ export function buildModlogEmbed(input: ModlogInput): EmbedBuilder {
 }
 
 /**
- * Resolve the moderation log channel of a guild: the configured one when set and
- * still a usable text channel, otherwise the guild's system channel.
+ * Resolve the moderation log channel of a guild: only the explicitly configured
+ * text channel is used. Never fall back to the system channel, which is often
+ * public and would leak moderation details.
  */
 export function resolveModlogChannel(guild: Guild, store: ModerationStore): TextChannel | null {
   const configuredId = store.getModlogChannel(guild.id);
-  if (configuredId !== null) {
-    const channel = guild.channels.cache.get(configuredId);
-    if (channel !== null && channel !== undefined && channel.type === ChannelType.GuildText) {
-      return channel;
-    }
-  }
-  return guild.systemChannel;
+  if (configuredId === null) return null;
+  const channel = guild.channels.cache.get(configuredId);
+  if (channel === undefined || channel.type !== ChannelType.GuildText) return null;
+  return channel;
 }
 
 /** Send the moderation-log embed to the configured channel; failures are logged, not thrown. */
 export async function sendModlog(guild: Guild, store: ModerationStore, input: ModlogInput): Promise<void> {
-  const channel = resolveModlogChannel(guild, store);
-  if (channel === null) return;
   try {
-    await channel.send({ embeds: [buildModlogEmbed(input)] });
+    const channel = resolveModlogChannel(guild, store);
+    if (channel === null) return;
+    await channel.send({
+      embeds: [buildModlogEmbed(input)],
+      allowedMentions: { parse: [] },
+    });
   } catch (error) {
     console.error('Could not send the moderation log message:', error);
   }

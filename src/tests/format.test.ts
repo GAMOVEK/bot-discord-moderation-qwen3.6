@@ -37,10 +37,24 @@ test('escapeMarkdown also escapes link and mention syntax', () => {
   assert.equal(escapeMarkdown('@everyone'), '@everyone');
 });
 
+test('escapeMarkdown escapes backslashes and flattens newlines', () => {
+  assert.equal(escapeMarkdown('a\\b'), 'a\\\\b');
+  assert.equal(escapeMarkdown('ligne 1\nligne 2\r\nligne 3'), 'ligne 1 ligne 2 ligne 3');
+});
+
 test('truncate keeps short text and cuts long text', () => {
   assert.equal(truncate('abc', 10), 'abc');
   assert.equal(truncate('abcdef', 3), 'ab…');
   assert.equal(truncate('abcdef', 6), 'abcdef');
+});
+
+test('truncate never splits a surrogate pair', () => {
+  const withEmoji = 'a😀b';
+  const cut = truncate(withEmoji, 3);
+  assert.equal(cut, 'a…');
+  assert.ok(!/[\uD800-\uDFFF]/.test(cut));
+  assert.equal(truncate('😀😀', 2), '…');
+  assert.equal(truncate('abc', 0), '');
 });
 
 test('discordTimestamp renders unix seconds with style', () => {

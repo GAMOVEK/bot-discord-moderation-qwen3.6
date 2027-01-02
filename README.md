@@ -1,7 +1,7 @@
 # bot discord moderation qwen4
 
 **bot discord moderation qwen4** est un bot de modération pour Discord, écrit en TypeScript avec [discord.js 14](https://discord.js.org) et
-Node.js ≥ 26 (base de données SQLite intégrée via `node:sqlite`, aucune dépendance externe).
+Node.js ≥ 26 (base de données SQLite intégrée via `node:sqlite`, aucun pilote SQLite externe).
 
 Fonctionnalités :
 
@@ -21,8 +21,8 @@ Fonctionnalités :
 1. Ouvrez le [Portail développeur](https://discord.com/developers/applications) → **New Application**.
 2. Onglet **Bot** :
    - **Reset Token** → copiez le token (il ne sera plus affiché ensuite).
-   - Sous *Privileged Gateway Intents*, activez **SERVER MEMBERS INTENT** et **MESSAGE CONTENT
-     INTENT** (le bot en a besoin pour les logs de membres et l'anti-spam).
+   - Sous *Privileged Gateway Intents*, activez **SERVER MEMBERS INTENT** (nécessaire pour les
+     logs d'arrivée/départ et l'anti-spam, qui n'utilise pas le contenu des messages).
 3. Onglet **General Information** : copiez l'**Application ID**.
 
 ## 2. Inviter le bot sur votre serveur
@@ -86,17 +86,21 @@ renseigné, sinon globalement) et affiche son identifiant.
 | `/purge` | `membre` (facultatif : filtre par auteur), `nombre` (1–100, défaut 50) | Gérer les messages |
 | `/clear` | `nombre` (1–100, défaut 50) | Gérer les messages |
 | `/slowmode` | `secondes` (0–21600), `raison` (facultatif) | Gérer les salons |
-| `/set-logs` | `salon` (facultatif : sans option, affiche le canal actuel) | Gérer le serveur |
+| `/set-logs` | `salon` (facultatif : sans option, affiche le canal actuel), `desactiver` (facultatif : coupe les journaux) | Gérer le serveur |
 
 Chaque sanction est enregistrée dans SQLite (table `cases`) et publiée dans le canal de modlog
-configuré via `/set-logs`. Les arrivées et départs de membres y sont également journalisés.
+configuré via `/set-logs`. Sans salon configuré (ou après `desactiver`), aucun journal n'est
+publié : il n'y a pas de repli vers le salon système. Les arrivées et départs de membres y sont
+également journalisés. Les permissions sont revérifiées côté bot (y compris les surcharges de
+salon pour `/purge`, `/clear` et `/slowmode`), et les messages épinglés sont conservés par les purges.
 
 ## 6. Anti-spam automatique
 
 Le bot compte les messages de chaque membre sur une fenêtre glissante (défaut : 5 messages en
 5 secondes). Dès le seuil atteint, le membre est timeout (défaut : 10 minutes), un cas
-`automod_timeout` est enregistré et le modlog est publié. Les bots, les webhook et les membres que
-le bot ne peut pas modérer sont ignorés. Réglages via `AUTOMOD_*` dans `.env`.
+`automod_timeout` est enregistré et le modlog est publié. Les bots, les webhook, les membres du
+staff (permissions de modération) et les membres que le bot ne peut pas modérer sont ignorés.
+Réglages via `AUTOMOD_*` dans `.env`.
 
 ## 7. Données
 

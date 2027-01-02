@@ -1,7 +1,8 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { escapeMarkdown } from '../lib/format.js';
 import { checkCanActOn } from '../lib/guards.js';
 import type { BotCommand } from './types.js';
-import { fetchMember, requireGuild, safeReply, sendModlog } from './shared.js';
+import { fetchMember, normalizeReason, requireGuild, safeReply, sendModlog, toMemberInfo } from './shared.js';
 
 const builder = new SlashCommandBuilder()
   .setName('warn')
@@ -22,12 +23,17 @@ const builder = new SlashCommandBuilder()
 
 export const warnCommand: BotCommand = {
   builder,
+  requiredMemberPermission: PermissionFlagsBits.ModerateMembers,
   async execute(interaction, deps): Promise<void> {
     const guild = await requireGuild(interaction);
     if (guild === null) return;
 
     const targetUser = interaction.options.getUser('membre', true);
-    const reason = interaction.options.getString('raison', true);
+    const reason = normalizeReason(interaction.options.getString('raison', true));
+    if (reason === null) {
+      await safeReply(interaction, "La raison de l'avertissement ne peut pas être vide.");
+      return;
+    }
 
     const target = await fetchMember(guild, targetUser.id);
     if (target === null) {
@@ -41,10 +47,7 @@ export const warnCommand: BotCommand = {
       return;
     }
 
-    const refusal = checkCanActOn(
-      { id: executor.id, topRolePosition: executor.roles.highest.position },
-      { id: target.id, topRolePosition: target.roles.highest.position },
-    );
+    const refusal = checkCanActOn(toMemberInfo(executor, guild), toMemberInfo(target, guild));
     if (refusal !== null) {
       await safeReply(interaction, refusal);
       return;
@@ -67,6 +70,9 @@ export const warnCommand: BotCommand = {
       occurredAt: new Date(caseRecord.createdAt),
     });
 
-    await safeReply(interaction, `✅ ${target.displayName} a été averti (cas #${caseRecord.id}).\nRaison : ${reason}`);
+    await safeReply(
+      interaction,
+      `✅ ${escapeMarkdown(target.displayName)} a été averti (cas #${caseRecord.id}).\nRaison : ${escapeMarkdown(reason)}`,
+    );
   },
 };

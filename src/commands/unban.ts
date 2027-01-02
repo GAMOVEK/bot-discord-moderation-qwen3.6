@@ -1,6 +1,8 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { DiscordAPIError, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import type { Guild, GuildBan } from 'discord.js';
+import { escapeMarkdown } from '../lib/format.js';
 import type { BotCommand } from './types.js';
-import { fetchMember, requireGuild, safeReply, sendModlog } from './shared.js';
+import { fetchMember, normalizeReason, requireGuild, safeReply, sendModlog } from './shared.js';
 
 const builder = new SlashCommandBuilder()
   .setName('unban')
@@ -24,22 +26,34 @@ const builder = new SlashCommandBuilder()
   );
 
 const SNOWFLAKE_PATTERN = /^\d{15,25}$/;
+const UNKNOWN_BAN_CODE = 10026;
+
+/** Fetch one ban; only "Unknown Ban" means the user is not banned, other errors must surface. */
+async function fetchBan(guild: Guild, userId: string): Promise<GuildBan | null> {
+  try {
+    return await guild.bans.fetch(userId);
+  } catch (error) {
+    if (error instanceof DiscordAPIError && Number(error.code) === UNKNOWN_BAN_CODE) return null;
+    throw error;
+  }
+}
 
 export const unbanCommand: BotCommand = {
   builder,
+  requiredMemberPermission: PermissionFlagsBits.BanMembers,
   async execute(interaction, deps): Promise<void> {
     const guild = await requireGuild(interaction);
     if (guild === null) return;
 
     const userId = interaction.options.getString('user_id', true);
-    const reason = interaction.options.getString('raison');
+    const reason = normalizeReason(interaction.options.getString('raison'));
 
     if (!SNOWFLAKE_PATTERN.test(userId)) {
       await safeReply(interaction, "L'identifiant fourni n'est pas un snowflake valide.");
       return;
     }
 
-    const ban = await guild.bans.fetch(userId).catch(() => null);
+    const ban = await fetchBan(guild, userId);
     if (ban === null) {
       await safeReply(interaction, 'Aucun bannissement ne correspond à cet identifiant.');
       return;
@@ -67,6 +81,6 @@ export const unbanCommand: BotCommand = {
       occurredAt: new Date(caseRecord.createdAt),
     });
 
-    await safeReply(interaction, `✅ ${ban.user.displayName} (${ban.user.id}) a été débanni.`);
+    await safeReply(interaction, `✅ ${escapeMarkdown(ban.user.displayName)} (${ban.user.id}) a été débanni.`);
   },
 };

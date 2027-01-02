@@ -1,9 +1,9 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { LIMITS } from '../config.js';
-import { formatDuration } from '../lib/format.js';
+import { escapeMarkdown, formatDuration } from '../lib/format.js';
 import { checkCanActOn } from '../lib/guards.js';
 import type { BotCommand } from './types.js';
-import { fetchMember, requireGuild, safeReply, sendModlog } from './shared.js';
+import { fetchMember, normalizeReason, requireGuild, safeReply, sendModlog, toMemberInfo } from './shared.js';
 
 const builder = new SlashCommandBuilder()
   .setName('timeout')
@@ -31,13 +31,14 @@ const builder = new SlashCommandBuilder()
 
 export const timeoutCommand: BotCommand = {
   builder,
+  requiredMemberPermission: PermissionFlagsBits.ModerateMembers,
   async execute(interaction, deps): Promise<void> {
     const guild = await requireGuild(interaction);
     if (guild === null) return;
 
     const targetUser = interaction.options.getUser('membre', true);
     const minutes = interaction.options.getInteger('minutes', true);
-    const reason = interaction.options.getString('raison');
+    const reason = normalizeReason(interaction.options.getString('raison'));
 
     const target = await fetchMember(guild, targetUser.id);
     if (target === null) {
@@ -51,17 +52,17 @@ export const timeoutCommand: BotCommand = {
       return;
     }
 
-    const refusal = checkCanActOn(
-      { id: executor.id, topRolePosition: executor.roles.highest.position },
-      { id: target.id, topRolePosition: target.roles.highest.position },
-    );
+    const refusal = checkCanActOn(toMemberInfo(executor, guild), toMemberInfo(target, guild));
     if (refusal !== null) {
       await safeReply(interaction, refusal);
       return;
     }
 
     if (!target.moderatable) {
-      await safeReply(interaction, `Je ne peux pas timeout ${target.displayName} : vérifie mes permissions et la hiérarchie des rôles.`);
+      await safeReply(
+        interaction,
+        `Je ne peux pas timeout ${escapeMarkdown(target.displayName)} : vérifie mes permissions et la hiérarchie des rôles.`,
+      );
       return;
     }
 
@@ -87,7 +88,7 @@ export const timeoutCommand: BotCommand = {
 
     await safeReply(
       interaction,
-      `✅ ${target.displayName} est maintenant en timeout pendant ${formatDuration(durationMs)}.`,
+      `✅ ${escapeMarkdown(target.displayName)} est maintenant en timeout pendant ${formatDuration(durationMs)}.`,
     );
   },
 };
